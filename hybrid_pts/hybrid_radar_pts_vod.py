@@ -239,6 +239,7 @@ def add_virtual_mask(masks, labels, points, raw_points, num_virtual=100, dist_th
     k_all_virtual_points = []
     k_all_real_points = []
     k_all_point_labels = []
+    k_all_source_radar_indices = []
     for idx, k_phase in enumerate(gauss_uniform_ratio):
         if idx == 0: # gauss
             cur_mask = (torch.arange(0, len(masks))*num_virtual).unsqueeze(0) + torch.arange(0, num_virtual // 2).unsqueeze(1)
@@ -268,6 +269,7 @@ def add_virtual_mask(masks, labels, points, raw_points, num_virtual=100, dist_th
             all_virtual_points = [] 
             all_real_points = [] 
             all_point_labels = []
+            all_source_radar_indices = []
 
             for i in range(num_camera):
                 camera_mask = (virtual_point_camera_ids_ == i).squeeze()
@@ -294,17 +296,22 @@ def add_virtual_mask(masks, labels, points, raw_points, num_virtual=100, dist_th
                 all_virtual_points.append(per_camera_virtual_points_3d.transpose(1, 0))
                 all_real_points.append(raw_points.reshape(1, -1, 7).repeat(num_camera, 1, 1).reshape(-1, 7)[per_camera_indices])
                 all_point_labels.append(point_labels[per_camera_indices])
+                # per_camera_indices indexes flattened camera copies of raw_points.
+                all_source_radar_indices.append(per_camera_indices % raw_points.shape[0])
             k_all_virtual_points.append(all_virtual_points)
             k_all_real_points.append(all_real_points)
             k_all_point_labels.append(all_point_labels)
+            k_all_source_radar_indices.append(all_source_radar_indices)
 
     k_all_virtual_points = [x[0] for x in k_all_virtual_points]
     k_all_real_points = [x[0] for x in k_all_real_points]
     k_all_point_labels = [x[0] for x in k_all_point_labels]
+    k_all_source_radar_indices = [x[0] for x in k_all_source_radar_indices]
 
     all_virtual_points = torch.cat(k_all_virtual_points, dim=0)
     all_real_points = torch.cat(k_all_real_points, dim=0)
     all_point_labels = torch.cat(k_all_point_labels, dim=0)
+    source_radar_index = torch.cat(k_all_source_radar_indices, dim=0)
 
     all_virtual_points = torch.cat([all_virtual_points, all_point_labels], dim=1) # 位置_3 + 类别_10 + 置信度_1 + 雷达特征_4 = 18
 
@@ -313,7 +320,9 @@ def add_virtual_mask(masks, labels, points, raw_points, num_virtual=100, dist_th
     # 位置_3 + 雷达特征_4 + 类别_10 + 置信度_1 = 18
     all_real_points = torch.cat([raw_points[foreground_real_point_mask.bool(), :], real_point_labels[foreground_real_point_mask.bool()]], dim=1)
 
-    return all_virtual_points, all_real_points, foreground_real_point_mask.bool().nonzero(as_tuple=False).reshape(-1), prob_map_all
+    return (all_virtual_points, all_real_points,
+            foreground_real_point_mask.bool().nonzero(as_tuple=False).reshape(-1),
+            prob_map_all, source_radar_index)
 
 def postprocess(res):
     result = res['instances']
@@ -405,8 +414,10 @@ def process_one_frame(info, predictor, data, num_camera=1):
             intrinsics=to_batch_tensor(all_cams_intrinsic), transforms=to_batch_tensor(all_cams_from_lidar))
     
     if res is not None:
-        virtual_points, foreground_real_points, foreground_indices, prob_map_all = res 
-        return virtual_points.cpu().numpy(), foreground_real_points.cpu().numpy(), foreground_indices.cpu().numpy(), prob_map_all.T.cpu().numpy()
+        virtual_points, foreground_real_points, foreground_indices, prob_map_all, source_radar_index = res
+        return (virtual_points.cpu().numpy(), foreground_real_points.cpu().numpy(),
+                foreground_indices.cpu().numpy(), prob_map_all.T.cpu().numpy(),
+                source_radar_index.cpu().numpy())
     else:
         return None 
 
@@ -450,20 +461,25 @@ if __name__ == "__main__":
         res = process_one_frame(info, predictor, data)
 
         if res is not None:
-            virtual_points, real_points, indices, prob_map_all = res # virtual_points: 位置_3 + 类别_8 + 置信度_1 + 雷达特征_4
+            virtual_points, real_points, indices, prob_map_all, source_radar_index = res # virtual_points: 位置_3 + 类别_8 + 置信度_1 + 雷达特征_4
         else:                                          # real_points:    位置_3 + 雷达特征_4 + 类别_8 + 置信度_1
             virtual_points = np.zeros([0, 14])
             real_points = np.zeros([0, 15])
             indices = np.zeros(0)
+            source_radar_index = np.zeros(0, dtype=np.int64)
 
         lidar2cam = info['calib']['Tr_velo_to_cam'] # 4*4
         cam2img = info['calib']['P2'][:3, :3] # 3*3
 
         virtual_points_result = np.concatenate([virtual_points[:, :3], virtual_points[:, -4:], virtual_points[:, 3:11]], axis=1)
         real_points_result = real_points[:, :15]
+        if len(source_radar_index) != len(virtual_points_result) or len(indices) != len(real_points_result):
+            raise ValueError('RHGM source index arrays are not aligned with saved points')
         data_dict_new = {
             'virtual_points': virtual_points_result,
-            'real_points': real_points_result
+            'real_points': real_points_result,
+            'source_radar_index': source_radar_index.astype(np.int64),
+            'foreground_raw_radar_index': indices.astype(np.int64)
         }
 
         np.save(output_path, data_dict_new)

@@ -136,13 +136,10 @@ class DatasetTemplate(torch_data.Dataset):
             Get lidar augment matrix (4 x 4), which are used to recover orig point coordinates.
         """
         lidar_aug_matrix = np.eye(4)
-        if 'flip_y' in data_dict.keys():
-            flip_x = data_dict['flip_x']
-            flip_y = data_dict['flip_y']
-            if flip_x:
-                lidar_aug_matrix[:3,:3] = np.array([[1, 0, 0], [0, -1, 0], [0, 0, 1]]) @ lidar_aug_matrix[:3,:3]
-            if flip_y:
-                lidar_aug_matrix[:3,:3] = np.array([[-1, 0, 0], [0, 1, 0], [0, 0, 1]]) @ lidar_aug_matrix[:3,:3]
+        if data_dict.get('flip_x', False):
+            lidar_aug_matrix[:3,:3] = np.array([[1, 0, 0], [0, -1, 0], [0, 0, 1]]) @ lidar_aug_matrix[:3,:3]
+        if data_dict.get('flip_y', False):
+            lidar_aug_matrix[:3,:3] = np.array([[-1, 0, 0], [0, 1, 0], [0, 0, 1]]) @ lidar_aug_matrix[:3,:3]
         if 'noise_rot' in data_dict.keys():
             noise_rot = data_dict['noise_rot']
             lidar_aug_matrix[:3,:3] = common_utils.angle2matrix(torch.tensor(noise_rot)) @ lidar_aug_matrix[:3,:3]

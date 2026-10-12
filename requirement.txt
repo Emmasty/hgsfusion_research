@@ -1,0 +1,51 @@
+# HGSFusion environment for NVIDIA RTX 2080 Ti
+# Recommended interpreter: Python 3.10.x (the project README used Python 3.9.18;
+# the pinned PyTorch and spconv releases provide Python 3.10 Linux wheels too).
+# CUDA extensions require a local CUDA 11.6 toolkit and a compatible NVIDIA driver.
+
+# PyTorch CUDA 11.6 wheels
+--find-links https://download.pytorch.org/whl/torch_stable.html
+torch==1.13.0+cu116
+torchvision==0.14.0+cu116
+
+# Versions in the HGSFusion README
+--find-links https://download.openmmlab.com/mmcv/dist/cu116/torch1.13/index.html
+mmcv==2.1.0
+mmdet==3.3.0
+mmengine>=0.7.1,<1.0.0
+openmim>=0.3.9,<0.4.0
+
+# OpenPCDet and HGSFusion runtime dependencies
+numpy==1.23.5
+scipy==1.10.1
+numba==0.57.1
+llvmlite==0.40.1
+easydict==1.13
+PyYAML==6.0.2
+scikit-image==0.21.0
+SharedArray==3.2.4
+tensorboardX==2.6.2.2
+tqdm==4.66.5
+Pillow==10.4.0
+matplotlib==3.7.5
+opencv-python==4.10.0.84
+kornia==0.6.12
+pyquaternion==0.9.9
+pandas==2.0.3
+av2==0.2.0
+
+# Sparse convolution backend matching CUDA 11.6
+spconv-cu116==2.3.6
+
+# Build helpers for the CUDA/C++ extensions in setup.py
+setuptools<70
+wheel>=0.38
+ninja>=1.11
+
+# Optional dependencies are intentionally not installed here:
+# - torch-scatter: only needed by the optional Dynamic*VFE modules.
+# - open3d / mayavi: only needed by visualization demos.
+# - detectron2 / Mask2Former: only needed to regenerate hybrid radar points;
+#   pre-generated points can be used instead (see hybrid_pts/README.md).
+# - dataset SDKs for NuScenes, Waymo, Lyft and PandaSet are not needed for
+#   the VoD/TJ4DRadSet HGSFusion configs.

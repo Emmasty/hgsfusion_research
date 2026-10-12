@@ -1,0 +1,27 @@
+{
+  "seed": 42,
+  "source_split": "VoD official train",
+  "holdout_is_official_val": false,
+  "min_numeric_frame_gap": 50,
+  "train_frames": [
+    "01487",
+    "02326",
+    "03438",
+    "03666",
+    "06825",
+    "06976",
+    "08825",
+    "09571"
+  ],
+  "holdout_frames": [
+    "02466",
+    "03860",
+    "07496",
+    "08901"
+  ],
+  "radar_root": "/mnt/data2/zhangyan/dataset/VOD/view_of_delft_PUBLIC/radar_5frames",
+  "lidar_root": "/mnt/data2/zhangyan/dataset/VOD/view_of_delft_PUBLIC/lidar",
+  "rhgm_baseline_root": "/mnt/data2/zhangyan/dataset/VOD/view_of_delft_PUBLIC/radar_5frames/training/mask_maskformer_with_label_k_1_gauss_k_4_uniform",
+  "copied_bytes": 45944147,
+  "copied_files_per_frame": 11
+}

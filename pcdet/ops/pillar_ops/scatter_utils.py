@@ -36,8 +36,8 @@ class ScatterMaxFunction(Function):
     @staticmethod
     def backward(ctx, grad_out):
         C, L, arg = ctx.for_backwards
-        grad_src = Variable(torch.cuda.FloatTensor(C, L).zero_())
-        grad_out_data = grad_out.data.contiguous()
+        grad_src = grad_out.new_zeros((C, L))
+        grad_out_data = grad_out.contiguous()
 
         pillar_cuda.scatter_max_grad_wrapper(arg, grad_out_data, grad_src)
         return grad_src, None, None

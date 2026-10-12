@@ -48,8 +48,10 @@ class PillarQueryAndGroup(nn.Module):
         group_pillar_centers = gather_feature(pillar_centers, pillar_set_indices)  # (L, 3)  [xyz]
         group_pillar_centers = group_point_xyz - group_pillar_centers
 
-        group_features = torch.cat([group_point_features.detach(), group_point_xyz.detach(),
-                                    group_pillar_centers.detach()], dim=1)
+        # Keep gradients to generated coordinates/features. Pillar membership
+        # remains discrete, but the within-pillar features are differentiable.
+        group_features = torch.cat([group_point_features, group_point_xyz,
+                                    group_pillar_centers], dim=1)
 
         return pillars, pillar_set_indices, group_features
 
@@ -76,7 +78,9 @@ class GenPillarsIndices(Function):
 
     @staticmethod
     def backward(ctx, a=None, b=None):
-        return None, None
+        # forward has four inputs. Index construction is discrete, so none
+        # receives a gradient, but autograd still requires four return slots.
+        return None, None, None, None
 
 gen_pillar_indices = GenPillarsIndices.apply
 
@@ -127,6 +131,8 @@ class GenIndicePairs(Function):
 
     @staticmethod
     def backward(ctx, a=None, b=None, c=None):
-        return None, None
+        # forward has five inputs. Gradients to xyz flow through the separate
+        # GatherFeature path, not through discrete pillar membership.
+        return None, None, None, None, None
 
 gen_indice_pairs = GenIndicePairs.apply

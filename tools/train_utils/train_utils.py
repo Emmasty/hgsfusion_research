@@ -4,14 +4,25 @@ import torch
 import tqdm
 import time
 import glob
+from contextlib import nullcontext
 from torch.nn.utils import clip_grad_norm_
 from pcdet.utils import common_utils, commu_utils
+
+
+def _trainable_grad_summary(module):
+    """Return the unscaled gradient norm and missing-gradient tensor count."""
+    parameters = [param for param in module.parameters() if param.requires_grad]
+    grad_norms = [torch.linalg.vector_norm(param.grad.detach().float())
+                  for param in parameters if param.grad is not None]
+    norm = float(torch.linalg.vector_norm(torch.stack(grad_norms))) if grad_norms else float('nan')
+    return norm, len(parameters) - len(grad_norms), len(parameters)
 
 
 def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, accumulated_iter, optim_cfg,
                     rank, tbar, total_it_each_epoch, dataloader_iter, tb_log=None, leave_pbar=False, 
                     use_logger_to_record=False, logger=None, logger_iter_interval=50, cur_epoch=None, 
-                    total_epochs=None, ckpt_save_dir=None, ckpt_save_time_interval=300, show_gpu_stat=False, use_amp=False):
+                    total_epochs=None, ckpt_save_dir=None, ckpt_save_time_interval=300, show_gpu_stat=False,
+                    use_amp=False, fp32_offload=False):
     if total_it_each_epoch == len(train_loader):
         dataloader_iter = iter(train_loader)
 
@@ -51,15 +62,42 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
 
         model.train()
         optimizer.zero_grad()
+        if rank == 0 and cur_it == start_it and torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
 
-        with torch.cuda.amp.autocast(enabled=use_amp):
-            loss, tb_dict, disp_dict = model_func(model, batch)
+        try:
+            activation_context = torch.autograd.graph.save_on_cpu() if fp32_offload else nullcontext()
+            with activation_context:
+                with torch.cuda.amp.autocast(enabled=use_amp):
+                    loss, tb_dict, disp_dict = model_func(model, batch)
 
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
-        scaler.step(optimizer)
-        scaler.update()
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            if rank == 0 and 'diffusion_aux_loss' in tb_dict and (
+                    cur_it == start_it or cur_it + 1 == total_it_each_epoch or
+                    (accumulated_iter + 1) % max(logger_iter_interval or 50, 1) == 0):
+                unwrapped_model = model.module if hasattr(model, 'module') else model
+                denoiser = unwrapped_model.fusion_vfe.online_diffusion.denoiser
+                grad_norm, grad_none, grad_total = _trainable_grad_summary(denoiser)
+                tb_dict['grad_denoiser_norm_preclip'] = grad_norm
+                tb_dict['grad_denoiser_none'] = grad_none
+                tb_dict['grad_denoiser_param_tensors'] = grad_total
+            clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
+            scaler.step(optimizer)
+            scaler.update()
+        except RuntimeError as exc:
+            if logger is not None and torch.cuda.is_available() and 'out of memory' in str(exc).lower():
+                logger.error('CUDA OOM: allocated %.2f GiB, reserved %.2f GiB, peak allocated %.2f GiB, peak reserved %.2f GiB',
+                             torch.cuda.memory_allocated() / 1024**3,
+                             torch.cuda.memory_reserved() / 1024**3,
+                             torch.cuda.max_memory_allocated() / 1024**3,
+                             torch.cuda.max_memory_reserved() / 1024**3)
+            raise
+
+        if rank == 0 and logger is not None and cur_it == start_it and torch.cuda.is_available():
+            logger.info('CUDA peak after first training step: allocated %.2f GiB, reserved %.2f GiB',
+                        torch.cuda.max_memory_allocated() / 1024**3,
+                        torch.cuda.max_memory_reserved() / 1024**3)
 
         accumulated_iter += 1
  
@@ -115,6 +153,18 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                             batch_time=batch_time
                             )
                     )
+                    if 'diffusion_aux_loss' in tb_dict:
+                        logger.info(
+                            'Loss parts: non_diffusion %.4f, diffusion %.4f '
+                            '(noise %.4f, LiDAR depth %.4f); '
+                            'denoiser grad before clipping %.3e, missing %d/%d tensors',
+                            tb_dict['loss_non_diffusion'], tb_dict['diffusion_aux_loss'],
+                            tb_dict['diffusion_noise_loss_weighted'],
+                            tb_dict['diffusion_depth_loss_weighted'],
+                            tb_dict.get('grad_denoiser_norm_preclip', float('nan')),
+                            tb_dict.get('grad_denoiser_none', 0),
+                            tb_dict.get('grad_denoiser_param_tensors', 0)
+                        )
                     
                     if show_gpu_stat and accumulated_iter % (3 * logger_iter_interval) == 0:
                         # To show the GPU utilization, please install gpustat through "pip install gpustat"
@@ -150,7 +200,7 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
 def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_cfg,
                 start_epoch, total_epochs, start_iter, rank, tb_log, ckpt_save_dir, train_sampler=None,
                 lr_warmup_scheduler=None, ckpt_save_interval=1, max_ckpt_save_num=50,
-                merge_all_iters_to_one_epoch=False, use_amp=False,
+                merge_all_iters_to_one_epoch=False, use_amp=False, fp32_offload=False,
                 use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None):
     accumulated_iter = start_iter
 
@@ -191,7 +241,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 logger=logger, logger_iter_interval=logger_iter_interval,
                 ckpt_save_dir=ckpt_save_dir, ckpt_save_time_interval=ckpt_save_time_interval, 
                 show_gpu_stat=show_gpu_stat,
-                use_amp=use_amp
+                use_amp=use_amp, fp32_offload=fp32_offload
             )
 
             # save trained model

@@ -1,0 +1,23 @@
+# Inference settings derived from the official Mask2Former Cityscapes R50
+# instance segmentation base config.
+# https://github.com/facebookresearch/Mask2Former/blob/main/configs/cityscapes/instance-segmentation/Base-Cityscapes-InstanceSegmentation.yaml
+MODEL:
+  BACKBONE:
+    FREEZE_AT: 0
+    NAME: "build_resnet_backbone"
+  PIXEL_MEAN: [123.675, 116.280, 103.530]
+  PIXEL_STD: [58.395, 57.120, 57.375]
+  RESNETS:
+    DEPTH: 50
+    STEM_OUT_CHANNELS: 64
+    STRIDE_IN_1X1: False
+    OUT_FEATURES: ["res2", "res3", "res4", "res5"]
+    NORM: "SyncBN"
+DATASETS:
+  TRAIN: ("cityscapes_fine_instance_seg_train",)
+  TEST: ("cityscapes_fine_instance_seg_val",)
+INPUT:
+  MIN_SIZE_TEST: 1024
+  MAX_SIZE_TEST: 2048
+  FORMAT: "RGB"
+VERSION: 2

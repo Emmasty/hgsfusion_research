@@ -43,9 +43,8 @@ class DynamicPillarFeatureNet(nn.Module):
         self.encoding_type = encoding_type
         self.dataset = dataset
 
-    @torch.no_grad()
     def absl_to_relative(self, absolute):
-        relative = absolute.detach().clone()
+        relative = absolute.clone()
         relative[..., 0] -= self.pc_range[0]
         relative[..., 1] -= self.pc_range[1]
         relative[..., 2] -= self.pc_range[2]

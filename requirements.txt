@@ -1,0 +1,2 @@
+# Conventional pip entry point. The maintained dependency list is requirement.txt.
+-r requirement.txt

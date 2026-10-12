@@ -117,6 +117,13 @@ Train HGSFusion with 4 GPUs:
 ```
 export CUDA_VISIBLE_DEVICES=0,1,2,3 bash ./tools/scripts/dist_train.sh 4 --sync_bn
 ```
+
+For FP32 training on one 11 GB RTX 2080 Ti, try CPU activation offload:
+```
+CUDA_VISIBLE_DEVICES=0 python tools/train.py --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod.yaml --batch_size 1 --fp32_offload --extra_tag vod_fp32_offload
+```
+This keeps model computation in FP32 and moves activations saved for backward to CPU. It requires more host RAM and slows training. The first training step logs peak allocated and reserved CUDA memory. VoD already enables activation checkpointing for the image-to-voxel projection. If the first sample still runs out of GPU memory, inspect the OOM traceback and the allocated/reserved figures; CPU offload cannot remove memory needed by live tensors or CUDA workspaces.
+
 Single-GPU Evaluation:
 ```
 python ./tools/test.py --cfg_file ./tools/cfgs/hgsfusion/hgsfusion_vod.yaml --ckpy ./path/to/your/ckpt

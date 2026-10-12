@@ -96,4 +96,11 @@ class CaDDN(Detector3DTemplate):
 
             loss = loss + loss_occ
 
+        if self.fusion and self.fusion_vfe.online_diffusion is not None:
+            tb_dict['loss_non_diffusion'] = float(loss.detach())
+            loss_diffusion, tb_diffusion = self.fusion_vfe.get_diffusion_loss()
+            loss = loss + loss_diffusion
+            tb_dict.update(tb_diffusion)
+            tb_dict['loss_total'] = float(loss.detach())
+
         return loss, tb_dict, disp_dict

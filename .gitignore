@@ -15,3 +15,17 @@ version.py
 *.log
 *.yellowstone-SYS-4029GP-TRT
 *.jpg
+
+# Local datasets and generated diffusion experiment outputs
+/tj4d_pts.tar.gz
+/diffusion_debug01/plots/
+/diffusion_debug01/stage1/
+/diffusion_debug01/stage2/
+/diffusion_debug01/summary.*
+/diffusion_debug01/checkpoints/depth_1d_proxy_8ep_exploratory.pt
+/diffusion_online/masks_swinL/
+/test_data_dif/checkpoints/
+/test_data_dif/lidar/
+/test_data_dif/radar_5frames/
+/test_data_dif/masks/
+/test_data_dif/plots/

@@ -31,7 +31,7 @@ class FlattenIndices(Function):
         return first_indices, second_indices
 
     @staticmethod
-    def backward(ctx, a=None):
+    def backward(ctx, a=None, b=None):
         return None
 
 flatten_indices = FlattenIndices.apply
@@ -49,8 +49,8 @@ class GatherFeature(Function):
     @staticmethod
     def backward(ctx, grad_out):
         N, C, set_indices = ctx.for_backwards
-        grad_features = Variable(torch.cuda.FloatTensor(N, C).zero_())
-        grad_out_data = grad_out.data.contiguous()
+        grad_features = grad_out.new_zeros((N, C))
+        grad_out_data = grad_out.contiguous()
 
         pillar_cuda.gather_feature_grad_wrapper(set_indices, grad_out_data, grad_features)
         return grad_features, None

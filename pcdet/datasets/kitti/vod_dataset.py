@@ -54,6 +54,8 @@ class VODDataset(DatasetTemplate):
         self.use_virtual_points = self.dataset_cfg.get('USE_VIRTUAL_POINTS', False)
         self.virtual_prefix = self.dataset_cfg.get('VIRTUAL_POINT_PREFIX', 'mask')
         self.no_dup = self.dataset_cfg.get('NO_DUP', False)
+        self.online_diffusion = self.dataset_cfg.get('ONLINE_DIFFUSION', False)
+        self.online_mask_dir = self.dataset_cfg.get('ONLINE_MASK_DIR', None)
 
     def include_kitti_data(self, mode):
         if self.logger is not None:
@@ -68,6 +70,12 @@ class VODDataset(DatasetTemplate):
                 infos = pickle.load(f)
                 kitti_infos.extend(infos)
 
+        pilot_limit = self.dataset_cfg.get(
+            'PILOT_TRAIN_FRAMES' if mode == 'train' else 'PILOT_VAL_FRAMES', 0)
+        if pilot_limit and len(kitti_infos) > pilot_limit:
+            rng = np.random.default_rng(self.dataset_cfg.get('PILOT_SEED', 2026))
+            selected = np.sort(rng.choice(len(kitti_infos), pilot_limit, replace=False))
+            kitti_infos = [kitti_infos[int(i)] for i in selected]
         self.kitti_infos.extend(kitti_infos)
 
         if self.logger is not None:
@@ -153,6 +161,38 @@ class VODDataset(DatasetTemplate):
         depth = depth.astype(np.float32)
         depth /= 256.0
         return depth
+
+    def get_diffusion_depth_map(self, idx, image_shape):
+        """Sparse LiDAR camera-Z targets, used only by the online generator loss."""
+        path = Path(self.dataset_cfg.DATA_LIDAR_PATH) / 'training/velodyne' / (idx + '.bin')
+        xyz = np.fromfile(path, dtype=np.float32).reshape(-1, 4)[:, :3]
+        lidar_calib = calibration_kitti.Calibration(
+            Path(self.dataset_cfg.DATA_LIDAR_PATH) / 'training/calib' / (idx + '.txt'))
+        uv, depth = lidar_calib.lidar_to_img(xyz)
+        h, w = image_shape
+        px = np.rint(uv).astype(np.int64)
+        valid = np.isfinite(uv).all(axis=1) & np.isfinite(depth)
+        valid &= (depth > 0.1) & (px[:, 0] >= 0) & (px[:, 0] < w)
+        valid &= (px[:, 1] >= 0) & (px[:, 1] < h)
+        depth_map = np.full((h, w), np.inf, dtype=np.float32)
+        np.minimum.at(depth_map, (px[valid, 1], px[valid, 0]), depth[valid])
+        depth_map[~np.isfinite(depth_map)] = 0
+        return depth_map
+
+    def get_diffusion_mask_maps(self, idx, image_shape):
+        if self.online_mask_dir is None:
+            raise ValueError('ONLINE_DIFFUSION requires ONLINE_MASK_DIR')
+        path = Path(self.online_mask_dir) / (idx + '.npz')
+        if not path.is_file():
+            raise FileNotFoundError(
+                f'{path}: Swin-L mask missing; run diffusion_online/prepare_masks.py first')
+        with np.load(path) as record:
+            score = np.asarray(record['soft_score'], dtype=np.uint8)
+            classes = np.asarray(record['class_id'], dtype=np.uint8)
+            model = str(record['model'])
+        if model != 'mask2former_swinL' or score.shape != tuple(image_shape) or classes.shape != score.shape:
+            raise ValueError(f'{path}: expected Swin-L maps of image size {tuple(image_shape)}')
+        return score, classes
 
     def get_calib(self, idx):
         calib_file = self.root_split_path / 'calib' / ('%s.txt' % idx)
@@ -496,7 +536,13 @@ class VODDataset(DatasetTemplate):
                 input_dict['road_plane'] = road_plane
 
         if "points" in get_item_list:
-            if self.use_virtual_points:
+            if self.online_diffusion:
+                real_points = self.get_lidar(sample_idx).astype(np.float32)
+                points = np.zeros((len(real_points), 17), dtype=np.float32)
+                points[:, :7] = real_points
+                points[:, 7:15] = 1  # same raw-radar label slots as the RHGM detector input
+                points[:, -2:] = 1  # real radar; online generator appends virtual points
+            elif self.use_virtual_points:
                 virtual_points, gt_real_points = self.get_virtual_point(sample_idx) # xyz_3 + feat_4 + label_8
                 # virtual_points = np.concatenate([virtual_points[:, :3], virtual_points[:, -4:], virtual_points[:, 3:11]], axis=1)
                 real_points = self.get_lidar(sample_idx)
@@ -543,6 +589,15 @@ class VODDataset(DatasetTemplate):
 
         input_dict['calib'] = calib
         data_dict = self.prepare_data(data_dict=input_dict)
+
+        if self.online_diffusion and self.training:
+            # Added after augmentation: this map remains in the original camera view.
+            # The online module projects through the inverse lidar_aug_matrix.
+            data_dict['diffusion_depth_map'] = self.get_diffusion_depth_map(sample_idx, img_shape)
+        if self.online_diffusion:
+            score, classes = self.get_diffusion_mask_maps(sample_idx, img_shape)
+            data_dict['diffusion_mask_score_map'] = score
+            data_dict['diffusion_mask_class_map'] = classes
 
         data_dict['image_shape'] = img_shape
         return data_dict

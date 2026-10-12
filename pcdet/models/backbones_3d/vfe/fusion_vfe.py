@@ -8,6 +8,7 @@ from .pillar_vfe import Radar7PillarVFE
 from .simple_sampler import SimpleSampler
 from .radar_occupancy import RadarOccupancy
 from .radar_occupancy_2d_v2 import RadarOccupancy2DV2
+from .online_radar_diffusion import OnlineRadarDiffusion
 
 radar_occupancy = {
     'RadarOccupancy': RadarOccupancy,
@@ -34,6 +35,10 @@ class FusionVFE(nn.Module):
         self.vfe_module_list = [ImageVFE, RadarVFE]
         self.add_module('ImageVFE', ImageVFE)
         self.add_module('RadarVFE', RadarVFE)
+        self.online_diffusion = None
+        if self.model_cfg.get('OnlineDiffusion', None) is not None:
+            self.online_diffusion = OnlineRadarDiffusion(
+                self.model_cfg.OnlineDiffusion, point_cloud_range)
 
         if self.model_cfg.get('ImageFeatureSampler', None) is not None:
             sampler_name = self.model_cfg.ImageFeatureSampler.NAME
@@ -109,6 +114,8 @@ class FusionVFE(nn.Module):
         return output_feature_dim
 
     def forward(self, batch_dict):
+        if self.online_diffusion is not None:
+            batch_dict = self.online_diffusion(batch_dict)
         for vfe in self.vfe_module_list:
             batch_dict = vfe(batch_dict)
         if self.use_image_sampler:
@@ -128,3 +135,8 @@ class FusionVFE(nn.Module):
             return self.radar_occupancy.get_loss()
         else:
             raise NotImplementedError
+
+    def get_diffusion_loss(self):
+        if self.online_diffusion is None or self.online_diffusion.loss is None:
+            raise RuntimeError('Online diffusion loss requested before forward')
+        return self.online_diffusion.loss, self.online_diffusion.metrics

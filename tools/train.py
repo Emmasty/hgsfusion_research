@@ -33,7 +33,8 @@ def parse_config():
     parser.add_argument('--sync_bn', action='store_true', default=False, help='whether to use sync bn')
     parser.add_argument('--fix_random_seed', action='store_true', default=False, help='')
     parser.add_argument('--ckpt_save_interval', type=int, default=1, help='number of training epochs')
-    parser.add_argument('--local_rank', type=int, default=0, help='local rank for distributed training')
+    parser.add_argument('--local_rank', type=int, default=int(os.environ.get('LOCAL_RANK', '0')),
+                        help='local rank for distributed training (torchrun LOCAL_RANK by default)')
     parser.add_argument('--max_ckpt_save_num', type=int, default=30, help='max number of saved checkpoint')
     parser.add_argument('--merge_all_iters_to_one_epoch', action='store_true', default=False, help='')
     parser.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER,
@@ -49,6 +50,8 @@ def parse_config():
     parser.add_argument('--ckpt_save_time_interval', type=int, default=300, help='in terms of seconds')
     parser.add_argument('--wo_gpu_stat', action='store_true', help='')
     parser.add_argument('--use_amp', action='store_true', help='use mix precision training')
+    parser.add_argument('--fp32_offload', action='store_true',
+                        help='save autograd activations on CPU during FP32 training to reduce GPU memory')
     
 
     args = parser.parse_args()
@@ -57,10 +60,13 @@ def parse_config():
     cfg.TAG = Path(args.cfg_file).stem
     cfg.EXP_GROUP_PATH = '/'.join(args.cfg_file.split('/')[1:-1])  # remove 'cfgs' and 'xxxx.yaml'
     
-    args.use_amp = args.use_amp or cfg.OPTIMIZATION.get('USE_AMP', False)
-
     if args.set_cfgs is not None:
         cfg_from_list(args.set_cfgs, cfg)
+
+    args.use_amp = args.use_amp or cfg.OPTIMIZATION.get('USE_AMP', False)
+
+    if args.fp32_offload and args.use_amp:
+        parser.error('--fp32_offload requires FP32 training (disable --use_amp and OPTIMIZATION.USE_AMP)')
 
     return args, cfg
 
@@ -196,6 +202,7 @@ def main():
         use_logger_to_record=not args.use_tqdm_to_record, 
         show_gpu_stat=not args.wo_gpu_stat,
         use_amp=args.use_amp,
+        fp32_offload=args.fp32_offload,
         cfg=cfg
     )
 
