@@ -9,6 +9,7 @@ from .simple_sampler import SimpleSampler
 from .radar_occupancy import RadarOccupancy
 from .radar_occupancy_2d_v2 import RadarOccupancy2DV2
 from .online_radar_diffusion import OnlineRadarDiffusion
+from .image_bev_projector import ImageBEVProjector
 
 radar_occupancy = {
     'RadarOccupancy': RadarOccupancy,
@@ -35,6 +36,10 @@ class FusionVFE(nn.Module):
         self.vfe_module_list = [ImageVFE, RadarVFE]
         self.add_module('ImageVFE', ImageVFE)
         self.add_module('RadarVFE', RadarVFE)
+        self.image_bev_projector = None
+        if self.model_cfg.get('ImageBEVProjector', None) is not None:
+            self.image_bev_projector = ImageBEVProjector(
+                self.model_cfg.ImageBEVProjector, point_cloud_range, voxel_size)
         self.online_diffusion = None
         if self.model_cfg.get('OnlineDiffusion', None) is not None:
             self.online_diffusion = OnlineRadarDiffusion(
@@ -118,6 +123,8 @@ class FusionVFE(nn.Module):
             batch_dict = self.online_diffusion(batch_dict)
         for vfe in self.vfe_module_list:
             batch_dict = vfe(batch_dict)
+        if self.image_bev_projector is not None:
+            batch_dict = self.image_bev_projector(batch_dict)
         if self.use_image_sampler:
             batch_dict = self.image_features_sampler(batch_dict)
         if self.use_radar_occupancy:

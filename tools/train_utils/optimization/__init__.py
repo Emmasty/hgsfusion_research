@@ -34,6 +34,12 @@ def build_optimizer(model, optim_cfg):
     else:
         raise NotImplementedError
 
+    optimized_ids = {id(param) for group in optimizer.param_groups for param in group['params']}
+    missing = [name for name, param in model.named_parameters()
+               if param.requires_grad and id(param) not in optimized_ids]
+    if missing:
+        raise ValueError('Trainable parameters missing from optimizer: ' + ', '.join(missing[:20]))
+
     return optimizer
 
 

@@ -30,6 +30,9 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
     start_it = accumulated_iter % total_it_each_epoch
 
     scaler = torch.cuda.amp.GradScaler(enabled=use_amp, init_scale=optim_cfg.get('LOSS_SCALE_FP16', 2.0**16))
+    optimizer_parameters = [param for group in optimizer.param_groups for param in group['params']]
+    consecutive_amp_skips = 0
+    amp_skipped_steps = 0
     
     if rank == 0:
         pbar = tqdm.tqdm(total=total_it_each_epoch, leave=leave_pbar, desc='train', dynamic_ncols=True)
@@ -71,6 +74,12 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                 with torch.cuda.amp.autocast(enabled=use_amp):
                     loss, tb_dict, disp_dict = model_func(model, batch)
 
+            if not torch.isfinite(loss).all():
+                raise FloatingPointError(
+                    f'Non-finite training loss at epoch {cur_epoch + 1}, '
+                    f'iteration {cur_it + 1}, rank {rank}: {loss.item()}'
+                )
+
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
             if rank == 0 and 'diffusion_aux_loss' in tb_dict and (
@@ -82,9 +91,25 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                 tb_dict['grad_denoiser_norm_preclip'] = grad_norm
                 tb_dict['grad_denoiser_none'] = grad_none
                 tb_dict['grad_denoiser_param_tensors'] = grad_total
-            clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
+            # GradScaler checks optimizer gradients before this call. Clipping
+            # any parameter absent from the optimizer can otherwise introduce
+            # NaNs into checked gradients without a second scaler check.
+            clip_grad_norm_(optimizer_parameters, optim_cfg.GRAD_NORM_CLIP)
+            scale_before = scaler.get_scale() if use_amp else None
             scaler.step(optimizer)
             scaler.update()
+            if use_amp:
+                scale_after = scaler.get_scale()
+                skipped = scale_after < scale_before
+                consecutive_amp_skips = consecutive_amp_skips + 1 if skipped else 0
+                amp_skipped_steps += int(skipped)
+                tb_dict['amp_scale'] = scale_after
+                tb_dict['amp_skipped_steps'] = amp_skipped_steps
+                if consecutive_amp_skips >= 50:
+                    raise FloatingPointError(
+                        f'AMP skipped 50 consecutive optimizer steps at epoch '
+                        f'{cur_epoch + 1}, iteration {cur_it + 1}, rank {rank}'
+                    )
         except RuntimeError as exc:
             if logger is not None and torch.cuda.is_available() and 'out of memory' in str(exc).lower():
                 logger.error('CUDA OOM: allocated %.2f GiB, reserved %.2f GiB, peak allocated %.2f GiB, peak reserved %.2f GiB',
@@ -165,6 +190,9 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                             tb_dict.get('grad_denoiser_none', 0),
                             tb_dict.get('grad_denoiser_param_tensors', 0)
                         )
+                    if use_amp:
+                        logger.info('AMP scale %.1f, skipped steps this epoch %d',
+                                    tb_dict['amp_scale'], tb_dict['amp_skipped_steps'])
                     
                     if show_gpu_stat and accumulated_iter % (3 * logger_iter_interval) == 0:
                         # To show the GPU utilization, please install gpustat through "pip install gpustat"

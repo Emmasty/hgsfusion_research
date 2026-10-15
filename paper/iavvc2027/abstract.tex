@@ -1,0 +1,21 @@
+\documentclass[conference,letterpaper,10pt]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\title{Radar-Anchored Online Diffusion and Source-Aware Fusion for 4D Radar--Camera 3D Detection}
+
+% Replace the placeholders with the exact EDAS author order and affiliations.
+\author{\IEEEauthorblockN{[Author names]}
+\IEEEauthorblockA{[Affiliations and email addresses]}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Reliable 3D object detection for automated vehicles is difficult when 4D radar provides sparse returns and camera segmentation misses small, occluded, or overexposed targets. Radar point densification can increase spatial coverage, but generated hypotheses have a different reliability from measured echoes. Treating both identically may weaken radar--camera fusion. We present a radar-anchored online diffusion framework with source-aware fusion for 3D detection. Each measured radar return seeds local candidates sampled in range, azimuth, and elevation under a measurement-uncertainty prior. A conditional one-dimensional diffusion denoiser refines each candidate's depth along its camera ray using radar attributes, neighboring radar geometry, image patches, and soft instance-segmentation scores. The denoiser is initialized from a proxy-residual model; its sampling process is embedded in the detector and optimized with a noise-prediction loss, sparse projected LiDAR depth supervision, and the downstream detection objective. LiDAR is used only during training, while segmentation scores condition candidates without excluding valid radar anchors outside predicted foreground. To distinguish measurements from hypotheses, the fusion module separately encodes measured and generated returns. At each measured anchor, confidence-weighted attention aggregates its candidate points while retaining the measured return as an attention option. Sparse anchor-group updates are combined with gated radar and camera bird's-eye-view features, with a dense camera path maintained where radar support is sparse. Preliminary full-data experiments on the View-of-Delft dataset indicate that online densification alone does not consistently improve detection over the reproduced baseline, motivating explicit source handling. Training of the source-aware model shows finite, nonzero denoiser gradients and concurrent depth and detection losses. We assess car, pedestrian, and cyclist detection in the full annotated area and driving corridor, together with LiDAR-matched depth error and segmentation-failure cases.
+\end{abstract}
+
+\begin{IEEEkeywords}
+4D radar, camera--radar fusion, diffusion, 3D object detection, automated driving
+\end{IEEEkeywords}
+
+\end{document}

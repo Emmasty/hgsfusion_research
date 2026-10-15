@@ -103,7 +103,7 @@ class OnlineRadarDiffusion(nn.Module):
         points = batch_dict['points']
         real = points[(points[:, 0] == batch_index) & (points[:, -2] > 0.5)]
         if len(real) == 0:
-            return None, None, (0, 0, 0), None
+            return None, None, (0, 0, 0), None, None
         aug = batch_dict['lidar_aug_matrix'][batch_index].float()
         inv_aug = torch.linalg.inv(aug)
         real_orig = torch.cat((real[:, 1:4], torch.ones_like(real[:, 1:2])), 1) @ inv_aug.T
@@ -113,7 +113,7 @@ class OnlineRadarDiffusion(nn.Module):
         radar = real[usable]
         xyz_all = xyz_all[usable]
         if len(radar) == 0:
-            return None, None, (0, 0, 0), None
+            return None, None, (0, 0, 0), None, None
         if self.training and len(radar) > self.max_anchors:
             selected = torch.randperm(len(radar), device=radar.device)[:self.max_anchors]
         elif not self.training and len(radar) > self.max_anchors:
@@ -151,7 +151,7 @@ class OnlineRadarDiffusion(nn.Module):
         in_image = ((uv[:, 0] >= 0) & (uv[:, 0] < width) &
                     (uv[:, 1] >= 0) & (uv[:, 1] < height) & (prior_depth > 0.1))
         if not in_image.any():
-            return None, None, (0, 0, 0), None
+            return None, None, (0, 0, 0), None, None
         prior, uv, prior_depth, repeat = prior[in_image], uv[in_image], prior_depth[in_image], repeat[in_image]
         source_xyz = source_xyz[in_image]
         mask_score_map = batch_dict['diffusion_mask_score_map'][batch_index]
@@ -199,7 +199,7 @@ class OnlineRadarDiffusion(nn.Module):
         generated_aug = (torch.cat((generated_orig, torch.ones_like(shift[:, None])), 1) @ aug.T)[:, :3]
         inside = ((generated_aug >= pc[:3]) & (generated_aug < pc[3:])).all(dim=1)
         if not inside.any():
-            return None, None, (0, 0, 0), None
+            return None, None, (0, 0, 0), None, None
         # Batch index + 17 point columns matches the existing fusion input. Anchor RCS,
         # Doppler and time are inherited context, flagged as virtual below.
         virtual = torch.zeros((int(inside.sum()), 18), device=radar.device, dtype=radar.dtype)
@@ -211,6 +211,19 @@ class OnlineRadarDiffusion(nn.Module):
         if supported.any():
             virtual[supported, 8:16] = F.one_hot(classes[supported] - 1, num_classes=8).float()
         virtual[:, -1] = 1
+        source_index = repeat[inside]
+        generated_meta = {
+            'anchor_xyz': anchors[:, 1:4],
+            'anchor_attributes': anchors[:, 4:8],
+            'generated_xyz': generated_aug[inside],
+            'source_index': source_index,
+            'image_uv': image_uv[inside],
+            'offset_xyz': generated_aug[inside] - anchors[source_index, 1:4],
+            'depth_shift': shift[inside],
+            'mask_score': mask_score[inside],
+            'image_quality': quality[inside],
+            'geometry_score': torch.exp(-shift[inside].abs() / cap_depth[inside].clamp_min(1e-3)),
+        }
         noise_loss = shift.sum() * 0
         depth_loss = shift.sum() * 0
         matched_count = 0
@@ -232,14 +245,16 @@ class OnlineRadarDiffusion(nn.Module):
                                               target[matched], beta=1)
         return (virtual, self.noise_weight * noise_loss + self.depth_weight * depth_loss,
                 (len(virtual), matched_count, int(supported.sum())),
-                (noise_loss.detach(), depth_loss.detach()))
+                (noise_loss.detach(), depth_loss.detach()), generated_meta)
 
     def forward(self, batch_dict):
         virtual_batches, losses, noise_losses, depth_losses = [], [], [], []
+        generated_groups = []
         generated_count = matched_count = mask_supported = 0
         with torch.cuda.amp.autocast(enabled=False):
             for b in range(batch_dict['batch_size']):
-                virtual, loss, counts, components = self._one_frame(batch_dict, b)
+                virtual, loss, counts, components, meta = self._one_frame(batch_dict, b)
+                generated_groups.append(meta)
                 if virtual is not None:
                     virtual_batches.append(virtual)
                 if loss is not None:
@@ -251,6 +266,7 @@ class OnlineRadarDiffusion(nn.Module):
                 mask_supported += counts[2]
             if virtual_batches:
                 batch_dict['points'] = torch.cat([batch_dict['points'], *virtual_batches], dim=0)
+            batch_dict['diffusion_groups'] = generated_groups
             self.loss = torch.stack(losses).mean() if losses else batch_dict['points'].sum() * 0
         noise_mean = float(torch.stack(noise_losses).mean()) if noise_losses else 0.0
         depth_mean = float(torch.stack(depth_losses).mean()) if depth_losses else 0.0
