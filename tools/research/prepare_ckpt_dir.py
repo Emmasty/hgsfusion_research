@@ -49,7 +49,9 @@ def prepare(dataset, tag):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--all-existing", action="store_true")
-    parser.add_argument("--dataset", choices=("hgsfusion_vod", "hgsfusion_tj4d"))
+    parser.add_argument("--dataset", choices=sorted(
+        path.stem for path in (ROOT / "tools/cfgs/hgsfusion").glob("*.yaml")),
+        help="Configuration filename without .yaml")
     parser.add_argument("--tag")
     args = parser.parse_args()
     if args.all_existing:

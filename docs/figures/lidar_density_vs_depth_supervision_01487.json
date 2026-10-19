@@ -1,0 +1,21 @@
+{
+  "frame": "01487",
+  "image_width": 1936,
+  "image_height": 1216,
+  "lidar_points_total": 181280,
+  "radar_points_total": 2103,
+  "lidar_points_in_camera_fov": 23204,
+  "radar_points_in_camera_fov": 1729,
+  "unique_lidar_depth_pixels": 11596,
+  "exact_pixel_coverage": 0.004925714984775989,
+  "within_2px_coverage": 0.06360951772509787,
+  "generated_candidates": 988,
+  "candidates_with_nearby_lidar": 167,
+  "candidates_after_filters": 60,
+  "crop_xywh": [
+    715,
+    926,
+    48,
+    36
+  ]
+}

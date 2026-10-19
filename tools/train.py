@@ -138,6 +138,8 @@ def main():
     model.cuda()
 
     optimizer = build_optimizer(model, cfg.OPTIMIZATION)
+    scaler = torch.cuda.amp.GradScaler(
+        enabled=args.use_amp, init_scale=cfg.OPTIMIZATION.get('LOSS_SCALE_FP16', 2.0**16))
 
     # load checkpoint if it is possible
     start_epoch = it = 0
@@ -146,7 +148,8 @@ def main():
         model.load_params_from_file(filename=args.pretrained_model, to_cpu=dist_train, logger=logger)
 
     if args.ckpt is not None:
-        it, start_epoch = model.load_params_with_optimizer(args.ckpt, to_cpu=dist_train, optimizer=optimizer, logger=logger)
+        it, start_epoch = model.load_params_with_optimizer(
+            args.ckpt, to_cpu=dist_train, optimizer=optimizer, logger=logger, scaler=scaler)
         last_epoch = start_epoch + 1
     else:
         ckpt_list = glob.glob(str(ckpt_dir / '*.pth'))
@@ -156,7 +159,7 @@ def main():
             while len(ckpt_list) > 0:
                 try:
                     it, start_epoch = model.load_params_with_optimizer(
-                        ckpt_list[-1], to_cpu=dist_train, optimizer=optimizer, logger=logger
+                        ckpt_list[-1], to_cpu=dist_train, optimizer=optimizer, logger=logger, scaler=scaler
                     )
                     last_epoch = start_epoch + 1
                     break
@@ -203,8 +206,14 @@ def main():
         show_gpu_stat=not args.wo_gpu_stat,
         use_amp=args.use_amp,
         fp32_offload=args.fp32_offload,
-        cfg=cfg
+        cfg=cfg,
+        scaler=scaler
     )
+
+    # Rank 0 writes the final checkpoint after the last backward collective.
+    # Other ranks must not enter evaluation and read a file still being saved.
+    if dist_train:
+        torch.distributed.barrier()
 
     if hasattr(train_set, 'use_shared_memory') and train_set.use_shared_memory:
         train_set.clean_shared_memory()

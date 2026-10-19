@@ -3,6 +3,7 @@ import torch
 import torch.nn as nn
 from spconv.pytorch import functional as fsp
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.dynamic_pillar_encoder import DynamicPillarFeatureNet
+from pcdet.models.backbones_3d.vfe.pillarnet_modules.source_aware_pillar_encoder import SourceAwarePillarFeatureNet
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.pcnres18 import SpMiddlePillarEncoder18
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.rpn import RPNV2
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.lss_fpn import FPN_LSS
@@ -13,6 +14,7 @@ class PillarNet(nn.Module):
         self.model_cfg = model_cfg
         self.module_name_list = ['reader', 'backbone', 'neck']
         self.virtual = model_cfg.READER.get('USE_VIRTUAL_POINT', False)
+        self.real_points_only = bool(model_cfg.get('REAL_POINTS_ONLY', False))
         self.output_spatial_feature = self.model_cfg.get('OUTPUT_SPATIAL_FEATURES', False)
         for module_name in self.module_name_list:
             getattr(self, 'build_%s' % module_name)(
@@ -20,6 +22,21 @@ class PillarNet(nn.Module):
             )
 
     def build_reader(self, model_cfg):
+        self.source_aware_reader = model_cfg.READER.get('ENCODING_TYPE', 'split') == 'source_aware'
+        if self.source_aware_reader:
+            if self.real_points_only or not self.virtual:
+                raise ValueError('source_aware reader requires virtual points and REAL_POINTS_ONLY=False')
+            if model_cfg.READER.get('DATASET', 'vod') != 'vod':
+                raise ValueError('source_aware reader currently supports the VoD point layout only')
+            if model_cfg.READER.NUM_FILTERS[-1] != model_cfg.BACKBONE.IN_PLANES:
+                raise ValueError('Reader output channels must match backbone input channels')
+            self.reader = SourceAwarePillarFeatureNet(
+                num_filters=model_cfg.READER.NUM_FILTERS,
+                pillar_size=model_cfg.READER.PILLAR_SIZE,
+                pc_range=model_cfg.READER.PC_RANGE,
+                gate_init=model_cfg.READER.get('GENERATED_GATE_INIT', 0.1),
+                quality_config=model_cfg.READER.get('GEOMETRY_QUALITY', None))
+            return
         self.reader = DynamicPillarFeatureNet(
             num_input_features=model_cfg.READER.NUM_INPUT_FEATURES,
             num_filters=model_cfg.READER.NUM_FILTERS,
@@ -53,13 +70,18 @@ class PillarNet(nn.Module):
         # radar branch in FP32 when the outer training loop enables AMP; the
         # memory-heavy image/voxel branch remains under autocast.
         with torch.cuda.amp.autocast(enabled=False):
-            batch_size = batch_dict['points'][:,0].max().item()
+            batch_size = int(batch_dict['batch_size'])
+            input_points = batch_dict['points']
+            if self.real_points_only:
+                input_points = input_points[input_points[:, -2] > 0.5]
             points = []
-            for i in range(int(batch_size)+1):
-                mask = batch_dict['points'][:,0]==i
-                points.append(batch_dict['points'][mask][:,1:].float())
+            for i in range(batch_size):
+                mask = input_points[:, 0] == i
+                points.append(input_points[mask][:, 1:].float())
 
             input_dict = dict(points=points)
+            if self.source_aware_reader:
+                input_dict['diffusion_groups'] = batch_dict.get('diffusion_groups', [None] * batch_size)
             sp_tensor = self.reader(input_dict)
             features_backbone = self.backbone(sp_tensor)
             if self.output_spatial_feature:

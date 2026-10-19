@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Four-GPU, full-data training. Run from any directory; never auto-resume an old run.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+train_python="${TRAIN_PYTHON:-/home/zhangyan/.conda/envs/hgsfusion/bin/python}"
+train_gpus="${TRAIN_GPUS:-0,1,2,3}"
+train_tag="${TRAIN_TAG:-s1_beta05_quality_full_$(date +%Y%m%d-%H%M%S)}"
+train_cfg="tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality.yaml"
+train_output="output/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality/$train_tag"
+IFS=',' read -r -a train_gpu_array <<< "$train_gpus"
+if [[ "${#train_gpu_array[@]}" -ne 4 ]]; then
+    echo 'TRAIN_GPUS must contain exactly four GPUs (default: 0,1,2,3).' >&2
+    exit 2
+fi
+if [[ "$train_tag" == *'/'* || "$train_tag" == '.' || "$train_tag" == '..' ]]; then
+    echo 'TRAIN_TAG must be a single directory name.' >&2
+    exit 2
+fi
+train_command=("$train_python" -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4
+    tools/train.py --launcher pytorch --cfg_file "$train_cfg" --extra_tag "$train_tag"
+    --batch_size 4 --epochs 25 --workers "${TRAIN_WORKERS:-4}" --sync_bn --fix_random_seed
+    --use_amp --wo_gpu_stat --ckpt_save_interval 1 --max_ckpt_save_num 30
+    --ckpt_save_time_interval 600 --num_epochs_to_eval 25)
+if [[ "${TRAIN_DRY_RUN:-0}" == 1 ]]; then
+    printf 'CUDA_VISIBLE_DEVICES=%q OMP_NUM_THREADS=2 ' "$train_gpus"
+    printf '%q ' "${train_command[@]}"
+    printf '\nOutput: %s\n' "$train_output"
+    exit 0
+fi
+if [[ -e "$train_output" ]]; then
+    echo "Output already exists: $train_output. Set a new TRAIN_TAG for a fresh run." >&2
+    exit 2
+fi
+# Validate full-data configuration and preserve the exact sources used by this run.
+"$train_python" - "$train_cfg" "$train_output" "$train_gpus" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import pickle
+import shutil
+import sys
+from pcdet.config import cfg, cfg_from_yaml_file
+cfg_from_yaml_file(sys.argv[1], cfg)
+assert cfg.DATA_CONFIG.PILOT_TRAIN_FRAMES == cfg.DATA_CONFIG.PILOT_VAL_FRAMES == 0
+assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == 'reachable6'
+assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
+assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
+initial = Path(cfg.MODEL.FusionVFE.OnlineDiffusion.CHECKPOINT)
+image_initial = Path(cfg.MODEL.FusionVFE.ImageVFE.FFN.DDN.ARGS.pretrained_path)
+assert initial.is_file() and image_initial.is_file(), 'Missing initialization checkpoint'
+assert Path(cfg.DATA_CONFIG.ONLINE_MASK_DIR).is_dir(), 'Missing image masks'
+assert Path(cfg.DATA_CONFIG.DATA_LIDAR_PATH).is_dir(), 'Missing training LiDAR'
+counts = {}
+for split in ('train', 'test'):
+    count = 0
+    for filename in cfg.DATA_CONFIG.INFO_PATH[split]:
+        with (Path(cfg.DATA_CONFIG.DATA_PATH) / filename).open('rb') as stream:
+            count += len(pickle.load(stream))
+    counts[split] = count
+assert counts['train'] > 1024 and counts['test'] > 256, counts
+output = Path(sys.argv[2])
+output.mkdir(parents=True, exist_ok=False)
+files = [Path(sys.argv[1]), Path('tools/research/run_s1_quality_full.sh'),
+    Path('pcdet/models/backbones_3d/vfe/online_radar_diffusion.py'),
+    Path('pcdet/models/backbones_3d/vfe/pillarnet_modules/source_aware_pillar_encoder.py'),
+    Path('pcdet/models/backbones_3d/vfe/pillarnet.py'),
+    Path('pcdet/models/backbones_3d/vfe/fusion_vfe.py'),
+    Path('pcdet/models/detectors/caddn.py'), Path('pcdet/models/detectors/detector3d_template.py'),
+    Path('pcdet/models/fusion/fusion_after_bev_anchor_groups.py'),
+    Path('diffusion_online/geometry.py'), Path('diffusion_online/lidar_teacher.py'),
+    Path('tools/train.py'), Path('tools/train_utils/train_utils.py'),
+    Path('tools/cfgs/dataset_configs/vod_fusion.yaml')]
+hashes = {}
+for source in files:
+    target = output / 'source_snapshot' / source
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    hashes[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
+metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
+    initialization='fresh detector + configured image/diffusion initial weights; fresh optimizer',
+    full_info_counts=counts, source_sha256=hashes,
+    initial_weights={str(path):hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in (initial, image_initial)})
+(output / 'run_manifest.json').write_text(json.dumps(metadata, indent=2))
+print(f'Full-data training prepared: {counts}; output: {output}', flush=True)
+PY
+export CUDA_VISIBLE_DEVICES="$train_gpus"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
+exec "${train_command[@]}"

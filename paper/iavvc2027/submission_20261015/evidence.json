@@ -1,0 +1,4136 @@
+{
+  "date": "2026-10-15",
+  "git_commit": "c07294ff66672c35f187eecc11fb0efc20d1e8bd",
+  "dirty_worktree": true,
+  "scope": "Static inventory covers Python sources in eight project directories; semantic review focused on active radar-camera paths, generation, geometry, training, evaluation, diagnostic code and configurations. This inventory is not an exhaustive semantic review of upstream code.",
+  "source_files": [
+    {
+      "path": "pcdet/__init__.py",
+      "lines": 24,
+      "top_level_objects": [
+        "get_git_commit_number"
+      ],
+      "sha256": "c10fd83a75c1d2d016294c6bd82eb9c1ea34de3e9c916323f7112cac32120216",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/config.py",
+      "lines": 85,
+      "top_level_objects": [
+        "log_config_to_file",
+        "cfg_from_list",
+        "merge_new_config",
+        "cfg_from_yaml_file"
+      ],
+      "sha256": "86af5ecfb200a52a1c6b1ec55cbbc1a8d5da09f1b2ade5a7cd50dcf49350092d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/__init__.py",
+      "lines": 88,
+      "top_level_objects": [
+        "DistributedSampler",
+        "build_dataloader"
+      ],
+      "sha256": "2967f92ef3e4fe2cc97778b8b1deb56a83fba68e9cbf3410169291b47c5ddc85",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/argo2/__init__.py",
+      "lines": 2,
+      "top_level_objects": [],
+      "sha256": "75a11da44c802486bc6f65640aa48a730f0f684c5c07a42ba3cd1735eb3fb070",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/argo2/argo2_dataset.py",
+      "lines": 537,
+      "top_level_objects": [
+        "process_single_segment",
+        "process_and_save_frame",
+        "save_point_cloud",
+        "prepare",
+        "create_argo2_infos",
+        "Argo2Dataset",
+        "parse_config"
+      ],
+      "sha256": "7e7f107fcaafc4dd3e708d38c1d44832024679c364b465680e460f310ff44ac9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/argo2/argo2_utils/constants.py",
+      "lines": 12,
+      "top_level_objects": [],
+      "sha256": "1794d62b50d6df9fd0cb146e82c35f2452c75bd556263d3cd94c22ea47838309",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/argo2/argo2_utils/so3.py",
+      "lines": 141,
+      "top_level_objects": [
+        "quat_to_mat",
+        "mat_to_quat",
+        "quat_to_xyz",
+        "quat_to_yaw",
+        "xyz_to_quat",
+        "yaw_to_quat"
+      ],
+      "sha256": "98cd2626dafcf9b2a75f38d0017c2e72f33676b39dcf5c59821c665c6bc44013",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/augmentor/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/augmentor/augmentor_utils.py",
+      "lines": 676,
+      "top_level_objects": [
+        "random_flip_along_x",
+        "random_flip_along_y",
+        "global_rotation",
+        "global_scaling",
+        "global_scaling_with_roi_boxes",
+        "random_image_flip_horizontal",
+        "random_local_translation_along_x",
+        "random_local_translation_along_y",
+        "random_local_translation_along_z",
+        "global_frustum_dropout_top",
+        "global_frustum_dropout_bottom",
+        "global_frustum_dropout_left",
+        "global_frustum_dropout_right",
+        "local_scaling",
+        "local_rotation",
+        "local_frustum_dropout_top",
+        "local_frustum_dropout_bottom",
+        "local_frustum_dropout_left",
+        "local_frustum_dropout_right",
+        "get_points_in_box",
+        "get_pyramids",
+        "one_hot",
+        "points_in_pyramids_mask",
+        "local_pyramid_dropout",
+        "local_pyramid_sparsify",
+        "local_pyramid_swap"
+      ],
+      "sha256": "cd88b9d83aee44d20f2f211acf7056fbf3ba8d7655e680c30d75c5da5d2c5d1b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/augmentor/data_augmentor.py",
+      "lines": 333,
+      "top_level_objects": [
+        "DataAugmentor"
+      ],
+      "sha256": "106a4f431518474ecc8ede6063981b74ab0466de305928809a5fbf2ee00b9712",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/augmentor/database_sampler.py",
+      "lines": 502,
+      "top_level_objects": [
+        "DataBaseSampler"
+      ],
+      "sha256": "1a13e6af7783c953f9ca7b453161d1278d997a579fdf91b18dcef37bdaf09c7e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/custom/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/custom/custom_dataset.py",
+      "lines": 283,
+      "top_level_objects": [
+        "CustomDataset",
+        "create_custom_infos"
+      ],
+      "sha256": "f7cd0853acde5fa46aa0096f6d3bd9e9c8b546a132c121cfdefb08a6778c20bf",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/dataset.py",
+      "lines": 322,
+      "top_level_objects": [
+        "DatasetTemplate"
+      ],
+      "sha256": "d00d7394a8fd0b02b5ccdd0f7ca49f9524e874fae5040083f022a91942b22940",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_dataset.py",
+      "lines": 501,
+      "top_level_objects": [
+        "KittiDataset",
+        "create_kitti_infos"
+      ],
+      "sha256": "dc90bfe6172d3b0012802cb91305e397dddf784a1c8ae5ae8a4356cce6aa53f1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_object_eval_python/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_object_eval_python/eval.py",
+      "lines": 810,
+      "top_level_objects": [
+        "get_thresholds",
+        "clean_data",
+        "image_box_overlap",
+        "bev_box_overlap",
+        "d3_box_overlap_kernel",
+        "d3_box_overlap",
+        "compute_statistics_jit",
+        "get_split_parts",
+        "fused_compute_statistics",
+        "calculate_iou_partly",
+        "_prepare_data",
+        "eval_class",
+        "get_mAP",
+        "get_mAP_R40",
+        "print_str",
+        "do_eval",
+        "do_coco_style_eval",
+        "get_official_eval_result",
+        "get_coco_eval_result"
+      ],
+      "sha256": "fd3bd36f0475be68304729e172d41b4b8b428de8f9a69ec1292c257f8b8870ef",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_object_eval_python/evaluate.py",
+      "lines": 33,
+      "top_level_objects": [],
+      "sha256": "21a0b4f8db5b878fc4fde3facf47076a6df4560ba7e709831d8978ff4248edd2",
+      "parse_error": "invalid syntax (<unknown>, line 5)"
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_object_eval_python/kitti_common.py",
+      "lines": 412,
+      "top_level_objects": [
+        "get_image_index_str",
+        "get_kitti_info_path",
+        "get_image_path",
+        "get_label_path",
+        "get_velodyne_path",
+        "get_calib_path",
+        "_extend_matrix",
+        "get_kitti_image_info",
+        "filter_kitti_anno",
+        "filter_annos_low_score",
+        "kitti_result_line",
+        "add_difficulty_to_annos",
+        "get_label_anno",
+        "get_label_annos",
+        "area",
+        "intersection",
+        "iou"
+      ],
+      "sha256": "38255af58ff703ceb7ad78ddc687e115a754287dbb02e0de9780f1ddf5d950a8",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_object_eval_python/rotate_iou.py",
+      "lines": 330,
+      "top_level_objects": [
+        "div_up",
+        "trangle_area",
+        "area",
+        "sort_vertex_in_convex_polygon",
+        "line_segment_intersection",
+        "line_segment_intersection_v1",
+        "point_in_quadrilateral",
+        "quadrilateral_intersection",
+        "rbbox_to_corners",
+        "inter",
+        "devRotateIoUEval",
+        "rotate_iou_kernel_eval",
+        "rotate_iou_gpu_eval"
+      ],
+      "sha256": "d9b2820b5be5d15ee7233147643134c5d73eff129c773aef4b59ce73a8ecd7f4",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/kitti_utils.py",
+      "lines": 66,
+      "top_level_objects": [
+        "transform_annotations_to_kitti_format",
+        "calib_to_matricies"
+      ],
+      "sha256": "08d8fccc343a1ab3d8633319cf8ce57f8060d77ea775060c83ae89b4c10197b6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/tj4d_dataset.py",
+      "lines": 696,
+      "top_level_objects": [
+        "TJ4DDataset",
+        "create_kitti_infos"
+      ],
+      "sha256": "38893815c30f8744be82fd873cd3c4cd6ed60b7af52b255a49844ca10e8647d4",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/tj4d_utils.py",
+      "lines": 994,
+      "top_level_objects": [
+        "lidar2img",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "face",
+        "plot_boxes",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "plot_gt_3d",
+        "plot_points_gt",
+        "get_thresholds",
+        "clean_data",
+        "image_box_overlap",
+        "bev_box_overlap",
+        "d3_box_overlap_kernel",
+        "d3_box_overlap",
+        "compute_statistics_jit",
+        "get_split_parts",
+        "fused_compute_statistics",
+        "calculate_iou_partly",
+        "_prepare_data",
+        "eval_class",
+        "get_mAP11",
+        "get_mAP",
+        "print_str",
+        "do_eval",
+        "do_coco_style_eval",
+        "tj4d_eval"
+      ],
+      "sha256": "27e88ecd7106d714bbd7a3ed3ccd9bb4fe176eecc9cf933dac9d7bdaf63025de",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/kitti/vod_dataset.py",
+      "lines": 659,
+      "top_level_objects": [
+        "calc_dist",
+        "VODDataset",
+        "create_kitti_infos"
+      ],
+      "sha256": "cc2bf67161ce7b146b73f3638b4796b12f54c35bb457d9a72d3caa180335f873",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/lyft/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/lyft/lyft_dataset.py",
+      "lines": 303,
+      "top_level_objects": [
+        "LyftDataset",
+        "create_lyft_info"
+      ],
+      "sha256": "07147f87af91293f7a0f1f51a8bca870175a5464a2df63095bacfd4dd0c2492a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/lyft/lyft_mAP_eval/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/lyft/lyft_mAP_eval/lyft_eval.py",
+      "lines": 435,
+      "top_level_objects": [
+        "Box3D",
+        "group_by_key",
+        "wrap_in_box",
+        "get_envelope",
+        "get_ap",
+        "get_ious",
+        "recall_precision",
+        "get_average_precisions",
+        "get_class_names"
+      ],
+      "sha256": "4bb83bc28e9780a4c3cb1fbc5131dc6ee43e6f24b9fd38b396c5792c184364b7",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/lyft/lyft_utils.py",
+      "lines": 332,
+      "top_level_objects": [
+        "get_available_scenes",
+        "get_sample_data",
+        "quaternion_yaw",
+        "fill_trainval_infos",
+        "boxes_lidar_to_lyft",
+        "lidar_lyft_box_to_global",
+        "convert_det_to_lyft_format",
+        "load_lyft_gt_by_tokens",
+        "format_lyft_results"
+      ],
+      "sha256": "6ec12d36d0b9ad809e9bd4b6c0006d64e1b0ee37b7bd8aba9b7d45cbf55c7ed5",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/nuscenes/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/nuscenes/nuscenes_dataset.py",
+      "lines": 434,
+      "top_level_objects": [
+        "NuScenesDataset",
+        "create_nuscenes_info"
+      ],
+      "sha256": "dfd39085e0f2732a4aa87340e3d30df29158428624e8be9c54767feb65d84555",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/nuscenes/nuscenes_utils.py",
+      "lines": 588,
+      "top_level_objects": [
+        "get_available_scenes",
+        "get_sample_data",
+        "quaternion_yaw",
+        "obtain_sensor2top",
+        "fill_trainval_infos",
+        "boxes_lidar_to_nusenes",
+        "lidar_nusc_box_to_global",
+        "transform_det_annos_to_nusc_annos",
+        "format_nuscene_results"
+      ],
+      "sha256": "a403998a7f70ca382ea4e4cfb52c5747cc77f665f55f3285a767f64c1488d01f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/once_dataset.py",
+      "lines": 444,
+      "top_level_objects": [
+        "ONCEDataset",
+        "create_once_infos"
+      ],
+      "sha256": "5dada2eec00f4fe977f2a38cb6339f8120bd3df0a737add2705cc678696913b7",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/once_eval/eval_utils.py",
+      "lines": 53,
+      "top_level_objects": [
+        "compute_split_parts",
+        "overall_filter",
+        "distance_filter",
+        "overall_distance_filter"
+      ],
+      "sha256": "fb74cd5a9a1442068ea1d388fadd36329e48ef5565564cf2faa59d3c3056be14",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/once_eval/evaluation.py",
+      "lines": 420,
+      "top_level_objects": [
+        "get_evaluation_results",
+        "get_thresholds",
+        "accumulate_scores",
+        "compute_statistics",
+        "filter_data",
+        "iou3d_kernel",
+        "iou3d_kernel_with_heading",
+        "compute_iou3d"
+      ],
+      "sha256": "c306c24e2c1e54b5376af75db9d4c5657525f5563e898f90ad2a525dde9d845e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/once_eval/iou_utils.py",
+      "lines": 344,
+      "top_level_objects": [
+        "div_up",
+        "trangle_area",
+        "area",
+        "sort_vertex_in_convex_polygon",
+        "line_segment_intersection",
+        "line_segment_intersection_v1",
+        "point_in_quadrilateral",
+        "quadrilateral_intersection",
+        "rbbox_to_corners",
+        "inter",
+        "devRotateIoUEval",
+        "rotate_iou_kernel_eval",
+        "rotate_iou_gpu_eval"
+      ],
+      "sha256": "ce9012e6be433b363a41da7e703ac177d63a9f8ba13ab356a3480aedfca6f751",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/once/once_toolkits.py",
+      "lines": 125,
+      "top_level_objects": [
+        "Octopus"
+      ],
+      "sha256": "c6aa31d97cfae4f0e9b6b94b5ed623e957d16dd5f1a1b60afe4b1d3c4a062c7f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/pandaset/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/pandaset/pandaset_dataset.py",
+      "lines": 489,
+      "top_level_objects": [
+        "pose_dict_to_numpy",
+        "pose_numpy_to_dict",
+        "PandasetDataset",
+        "create_pandaset_infos"
+      ],
+      "sha256": "bfcfa12d188535c8c161e4536c423fc63e8ea712db59b19d00afbef3adbe4d57",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/processor/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/processor/data_processor.py",
+      "lines": 301,
+      "top_level_objects": [
+        "VoxelGeneratorWrapper",
+        "DataProcessor"
+      ],
+      "sha256": "62bd9f2035d75aa55baebb279db52e55460d57a9ced2b2f8383f9fef6498c116",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/processor/point_feature_encoder.py",
+      "lines": 57,
+      "top_level_objects": [
+        "PointFeatureEncoder"
+      ],
+      "sha256": "e1baffbe6294259adeddc93afbf90c6e926dca300caaa29908fd57abdbbce062",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/waymo/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/waymo/waymo_dataset.py",
+      "lines": 827,
+      "top_level_objects": [
+        "WaymoDataset",
+        "create_waymo_infos",
+        "create_waymo_gt_database"
+      ],
+      "sha256": "fd54dfc45914e6d614a01ef6b66cc35b5dbcd950b1a7cef9fdc8f3ccd9c085c9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/waymo/waymo_eval.py",
+      "lines": 251,
+      "top_level_objects": [
+        "limit_period",
+        "OpenPCDetWaymoDetectionMetricsEstimator",
+        "main"
+      ],
+      "sha256": "8f690297e0e4bbf11d0a20b53e43bfa68c405d06fae62f8bb6b83ec28d65dc6d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/datasets/waymo/waymo_utils.py",
+      "lines": 268,
+      "top_level_objects": [
+        "generate_labels",
+        "convert_range_image_to_point_cloud",
+        "save_lidar_points",
+        "process_single_sequence"
+      ],
+      "sha256": "2871a17b914854b1f36715526660073bcd24e941e82823b7cee26ec8bb30876b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/__init__.py",
+      "lines": 54,
+      "top_level_objects": [
+        "build_network",
+        "load_data_to_gpu",
+        "model_fn_decorator"
+      ],
+      "sha256": "b2937b4ada9e4b63ac352fb6804cdbf773de9d426239c9c535a907ab8c1cb9c6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/__init__.py",
+      "lines": 11,
+      "top_level_objects": [],
+      "sha256": "95f6976a9fc47c62b23077410bd6902a2c73ff0aa7fee83fb91da505b1e9eb76",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/base_bev_backbone.py",
+      "lines": 351,
+      "top_level_objects": [
+        "BaseBEVBackbone",
+        "BaseBEVBackboneV1",
+        "BasicBlock",
+        "BaseBEVResBackbone"
+      ],
+      "sha256": "b641126d781ca4a9e2d3b00a10ca8541e4c3ae4ec3cc82f661d2d03dc6f0df15",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/fuser/__init__.py",
+      "lines": 4,
+      "top_level_objects": [],
+      "sha256": "9b04c8878257f0a0b088ef54d01fbd3e1d3c0b888fa92caf5aed6862c198bf3e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/fuser/convfuser.py",
+      "lines": 33,
+      "top_level_objects": [
+        "ConvFuser"
+      ],
+      "sha256": "6eb1717b04a41cbadcf3fac1982df89757cdfc679d783784f590a51559fd4da7",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/__init__.py",
+      "lines": 14,
+      "top_level_objects": [],
+      "sha256": "efc9694a9a2df99771d2f4e3f7aaa5e9ed749d6d04b3b62c56686a8bcfcf727a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/conv2d_collapse.py",
+      "lines": 38,
+      "top_level_objects": [
+        "Conv2DCollapse"
+      ],
+      "sha256": "638b240a243dfbb6ce1aacf387d08b0e2313e1aaeb13794d85fe9368f09e2593",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/fusion_caddn_pp.py",
+      "lines": 31,
+      "top_level_objects": [
+        "Fusion_MAP_TO_BEV"
+      ],
+      "sha256": "ae662b655beadd32b32c6d6d7b966ae1e3d97b75bec3f2896d7c813d40e9ce70",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/height_compression.py",
+      "lines": 26,
+      "top_level_objects": [
+        "HeightCompression"
+      ],
+      "sha256": "5897131b5341ddfc4a7239f30d09007eec97f4dba69c17d2792cc76ef2eda2a5",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/height_compression_multi_scale.py",
+      "lines": 44,
+      "top_level_objects": [
+        "HeightCompressionMultiScale"
+      ],
+      "sha256": "dbf223f6e6ac06be5794294ac107d8e81bca24c7dbd6d13bb4d0458c5ce5e5ab",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/map_to_bev/pointpillar_scatter.py",
+      "lines": 77,
+      "top_level_objects": [
+        "PointPillarScatter",
+        "PointPillarScatter3d"
+      ],
+      "sha256": "347fbd0efa022081028e435eafa24edcd08a395cd17fbc39fb28c833f89be964",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/resnet.py",
+      "lines": 29,
+      "top_level_objects": [
+        "BEVResNet"
+      ],
+      "sha256": "c6e9c9fb2ad204c204bf32adf00d317e17cdc57cb2242525418888c183220d1b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/resnet_modules/custom_resnet.py",
+      "lines": 82,
+      "top_level_objects": [
+        "CustomResNet"
+      ],
+      "sha256": "c16b10dbf99bea8363121bfbaa73ef878c7da779f77cc87ef3e89166ebdca115",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/resnet_modules/lss_fpn.py",
+      "lines": 97,
+      "top_level_objects": [
+        "FPN_LSS"
+      ],
+      "sha256": "0b06ced3b1643e1865f7d1742bf2633f3eac921ef17e07761d0b9acaf54ec250",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_2d/secondfpn.py",
+      "lines": 149,
+      "top_level_objects": [
+        "build_norm_layer",
+        "SECONDFPN",
+        "SECONDFPNWrapper"
+      ],
+      "sha256": "5e8da908903a411bacf110754d5360ca88b1ce834bb298d54f097e79243371dd",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/__init__.py",
+      "lines": 22,
+      "top_level_objects": [],
+      "sha256": "8ce9db659f47883540f597bf8f15328fef95d0d6d483c3ada48c152ad2bf8410",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/dsvt.py",
+      "lines": 616,
+      "top_level_objects": [
+        "DSVT",
+        "DSVTBlock",
+        "DSVT_EncoderLayer",
+        "SetAttention",
+        "Stage_Reduction_Block",
+        "Stage_ReductionAtt_Block",
+        "_get_activation_fn",
+        "_get_block_module",
+        "DSVTInputLayer"
+      ],
+      "sha256": "1c3c2c0fc50c374da2ac7ba919a7e0c93fc2efddb39002a6988310363a801532",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/focal_sparse_conv/SemanticSeg/basic_blocks.py",
+      "lines": 65,
+      "top_level_objects": [
+        "BasicBlock1D",
+        "BasicBlock2D"
+      ],
+      "sha256": "de99617b0b1996ae3a22fbd5be1bde5b3687545d3773e8d966256c9ba406fc32",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/focal_sparse_conv/SemanticSeg/pyramid_ffn.py",
+      "lines": 77,
+      "top_level_objects": [
+        "PyramidFeat2D"
+      ],
+      "sha256": "6b61ead9ba779070c4558eece223ccd5de8d8bc14ed085d7a507d04246c5ccbe",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/focal_sparse_conv/SemanticSeg/sem_deeplabv3.py",
+      "lines": 160,
+      "top_level_objects": [
+        "SegTemplate",
+        "SemDeepLabV3"
+      ],
+      "sha256": "fabbc3150ee179e52eb6cfba9dd8595c3e737edd9b291c08ae7ad2ae9b0c4ab4",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/focal_sparse_conv/focal_sparse_conv.py",
+      "lines": 224,
+      "top_level_objects": [
+        "FocalSparseConv"
+      ],
+      "sha256": "388fb5be0d22ddadcdd0a6a8e60efb62c97d286ea616cada007851b023b69953",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/focal_sparse_conv/focal_sparse_utils.py",
+      "lines": 147,
+      "top_level_objects": [
+        "FocalLoss",
+        "sort_by_indices",
+        "check_repeat",
+        "split_voxels"
+      ],
+      "sha256": "51572d8fcdc80e4d1c69e3f7ebedbc143c1c92dbea8e658b1126f4d5d0f7940a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/pfe/__init__.py",
+      "lines": 5,
+      "top_level_objects": [],
+      "sha256": "5d577343fdce411d62a02abf009abdc83e93e76241760e03bb1951afbaf4f77d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/pfe/voxel_set_abstraction.py",
+      "lines": 411,
+      "top_level_objects": [
+        "bilinear_interpolate_torch",
+        "sample_points_with_roi",
+        "sector_fps",
+        "VoxelSetAbstraction"
+      ],
+      "sha256": "bd10be0c39b09ef657cc87d801d716ed8df1ac6e0ea7d7b3d6aacef9f34e2d21",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/pointnet2_backbone.py",
+      "lines": 206,
+      "top_level_objects": [
+        "PointNet2MSG",
+        "PointNet2Backbone"
+      ],
+      "sha256": "0ab3fa6a28970f5f38e10fd0a7fdb6f72bb423d059892255dfd8cc2964eb57ca",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_backbone.py",
+      "lines": 295,
+      "top_level_objects": [
+        "post_act_block",
+        "SparseBasicBlock",
+        "VoxelBackBone8x",
+        "VoxelResBackBone8x"
+      ],
+      "sha256": "d90e8ea373782a892331bea2e1ee4f2d6d5ba79d3f0e14fd37f56142905a80b1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_backbone_2d.py",
+      "lines": 300,
+      "top_level_objects": [
+        "post_act_block",
+        "post_act_block_dense",
+        "SparseBasicBlock",
+        "BasicBlock",
+        "PillarBackBone8x",
+        "PillarRes18BackBone8x"
+      ],
+      "sha256": "368dc85a5c97f25d3f79ebf6b24cd6589e8faec161996eea1eb21d1460d782d8",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_backbone_focal.py",
+      "lines": 269,
+      "top_level_objects": [
+        "objDict",
+        "ConfigDict",
+        "SparseSequentialBatchdict",
+        "post_act_block",
+        "SparseBasicBlock",
+        "VoxelBackBone8xFocal"
+      ],
+      "sha256": "ed20f510c40d33c9a28c7152efa3329de500bdf7143c95c39f0b0424a18a15ca",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_backbone_voxelnext.py",
+      "lines": 225,
+      "top_level_objects": [
+        "post_act_block",
+        "SparseBasicBlock",
+        "VoxelResBackBone8xVoxelNeXt"
+      ],
+      "sha256": "7bc73020ee23082e00e29b26de4c91d7203b9c9bfe71c75862b884d2a558ef2b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_backbone_voxelnext2d.py",
+      "lines": 219,
+      "top_level_objects": [
+        "post_act_block",
+        "SparseBasicBlock",
+        "VoxelResBackBone8xVoxelNeXt2D"
+      ],
+      "sha256": "deaa39ba7ec71b8538806e6ad695b84c94053d5e5b0d264cc05a08dafd8548a2",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/spconv_unet.py",
+      "lines": 212,
+      "top_level_objects": [
+        "SparseBasicBlock",
+        "UNetV2"
+      ],
+      "sha256": "abd4fd11a9ea3730ce68b02196d2ee5594ee94e9df3f507abebe3dfb19a9153c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/__init__.py",
+      "lines": 27,
+      "top_level_objects": [],
+      "sha256": "c582a09a2e5a72b5fd465728a89c3cffec142abce8c24fe1fa8305f2dbe34ada",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/dynamic_mean_vfe.py",
+      "lines": 76,
+      "top_level_objects": [
+        "DynamicMeanVFE"
+      ],
+      "sha256": "a2c941c085ce4018fdf8628391570a7bfc7744697930d4aa7e418b714093c8d0",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/dynamic_pillar_vfe.py",
+      "lines": 240,
+      "top_level_objects": [
+        "PFNLayerV2",
+        "DynamicPillarVFE",
+        "DynamicPillarVFESimple2D"
+      ],
+      "sha256": "f093ba7fd2ed0e32449b68d75e3f88e9538592b004ff2a3a39c33e2eb30b2d53",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/dynamic_voxel_vfe.py",
+      "lines": 106,
+      "top_level_objects": [
+        "DynamicVoxelVFE"
+      ],
+      "sha256": "7652127009d6b5bf70ca736797e427abd8e2c4c02ba32e9dc894c24a4d05c0e2",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/fusion_vfe.py",
+      "lines": 149,
+      "top_level_objects": [
+        "FusionVFE"
+      ],
+      "sha256": "b7cdd0047b81c5e7f6e7eec839a8b7e7a10f94f95e8262639da6a08674898583",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_bev_projector.py",
+      "lines": 36,
+      "top_level_objects": [
+        "ImageBEVProjector"
+      ],
+      "sha256": "2ccdd274ef69b9cb94973d4bd1f966e98d56a2d68c46cfc418ba447594a1a8d0",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe.py",
+      "lines": 101,
+      "top_level_objects": [
+        "ImageVFE"
+      ],
+      "sha256": "f103b542654bb642b38e3b4b6cd42bac745c40c3b09a04c2ec29da599400bd27",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/__init__.py",
+      "lines": 7,
+      "top_level_objects": [],
+      "sha256": "6be1e3fcb95be89c35bb4d668de17d504d03fba36ca7998bab2d8ec63be83747",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/frustum_grid_generator.py",
+      "lines": 180,
+      "top_level_objects": [
+        "scale_intrinsics",
+        "split_intrinsics",
+        "merge_intrinsics",
+        "FrustumGridGenerator"
+      ],
+      "sha256": "3a85bc7a2de3e2e81f3475a87bc9666b3ceb144359a6e390aee0479ec3de48cb",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/frustum_to_voxel.py",
+      "lines": 80,
+      "top_level_objects": [
+        "FrustumToVoxel"
+      ],
+      "sha256": "ea81423cf11f2d656d7e3dc54e94f52e791a235fe00071a508a9c87c1af109d9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/frustum_to_voxel_multi_scale.py",
+      "lines": 161,
+      "top_level_objects": [
+        "FrustumToVoxelMultiScale"
+      ],
+      "sha256": "15b71d10fc572dd96ab1897714ecb95e5e3d0dd67bcf6b7c8660ca39b5c546e6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/sampler.py",
+      "lines": 37,
+      "top_level_objects": [
+        "Sampler"
+      ],
+      "sha256": "17212c18a88d7383a557a57f9e36fdb79e31f5dc9de7fb2d0107a2c7339c2367",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/__init__.py",
+      "lines": 7,
+      "top_level_objects": [],
+      "sha256": "0aa36d623da76d4ac4000b16f9590ded21bbe1524ed22404bc387875f18a3897",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/__init__.py",
+      "lines": 11,
+      "top_level_objects": [],
+      "sha256": "2678ff2238df834db77216082999551bef7e5e6ccad99dff582fbc326197ed1e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_deeplabv3.py",
+      "lines": 24,
+      "top_level_objects": [
+        "DDNDeepLabV3"
+      ],
+      "sha256": "1c598eaa340dd0ffd8be4d424cc13685d66b527ab1388ca628c29834c15e5887",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_fcos3d.py",
+      "lines": 170,
+      "top_level_objects": [
+        "DDN_FCOS3D"
+      ],
+      "sha256": "3f874d9c289510d4ab2a372d8c91c4cecbf668c9ccddc7ee0ddeef543920d4f5",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_resnet.py",
+      "lines": 173,
+      "top_level_objects": [
+        "DDNResNet50"
+      ],
+      "sha256": "dd8ce0c69f53a1210fd6ada165b4755f60bed7c222416f9b5eca2e6f11bb8945",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_template.py",
+      "lines": 210,
+      "top_level_objects": [
+        "DDNTemplate"
+      ],
+      "sha256": "eebd92d83206683253bb046c5237ac394fd351b03da1fcc24b4b6f96347dfc12",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_yolox.py",
+      "lines": 166,
+      "top_level_objects": [
+        "DDN_YOLOX"
+      ],
+      "sha256": "d457a1207638844abff305564ccf54e3381717ad7534b486ab3a5b824fb01cd9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/yoloxpafpn.py",
+      "lines": 163,
+      "top_level_objects": [
+        "YOLOXPAFPN"
+      ],
+      "sha256": "0ba58e90b8690a881ef95f8e9c0be89271853766c53d214f97fecadedd2e01fb",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn_loss/__init__.py",
+      "lines": 5,
+      "top_level_objects": [],
+      "sha256": "721b492c190ade3cdd95aa07bb845b3b6352bbed60ea494c3816a6b937cb960c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn_loss/balancer.py",
+      "lines": 50,
+      "top_level_objects": [
+        "Balancer"
+      ],
+      "sha256": "0bc1199cbc4a9a7b746e9f96adf65d4c1a27631ae5dba047e2ff40fddd5fce43",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn_loss/ddn_loss.py",
+      "lines": 75,
+      "top_level_objects": [
+        "DDNLoss"
+      ],
+      "sha256": "fa2846dc2a3b328344e5c5f76d9d5ce72f761dab79a3660dbf76324bba2bd306",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/depth_ffn.py",
+      "lines": 201,
+      "top_level_objects": [
+        "DepthFFN"
+      ],
+      "sha256": "ea5f1bd526389e12ab0f354ba9a5b171b80a9453faee56a23e374865b925837c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/depth_ffn_mapping.py",
+      "lines": 274,
+      "top_level_objects": [
+        "normalize",
+        "gaussian_2d",
+        "draw_heatmap_gaussian",
+        "DepthFFN_mapping"
+      ],
+      "sha256": "b1a6ec005bf582d0f03e4265986474cbf4ac0e5b55e765833a815279be353cd2",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/mean_vfe.py",
+      "lines": 31,
+      "top_level_objects": [
+        "MeanVFE"
+      ],
+      "sha256": "b7a25fe662a634334c511fc2fc18b4c581c987751e2c28ba1d34c85879be2e22",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/online_radar_diffusion.py",
+      "lines": 409,
+      "top_level_objects": [
+        "OnlineRadarDiffusion"
+      ],
+      "sha256": "70ebf3c6f34d7e237fe73e234d422d6a18785a652c94aacbcfcb9efafaa16300",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillar_vfe.py",
+      "lines": 271,
+      "top_level_objects": [
+        "PFNLayer",
+        "PillarVFE",
+        "Radar7PillarVFE"
+      ],
+      "sha256": "985ef080a0f2ddc3555610852828fa6322778d9fd48cc8965dc904917a07f8e3",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillarnet.py",
+      "lines": 73,
+      "top_level_objects": [
+        "PillarNet"
+      ],
+      "sha256": "9b1a325e7086f1a1f22d74c1d7cd02e49f7bd971d1fdad43ed4ee0c83d76ad96",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillarnet_modules/dynamic_pillar_encoder.py",
+      "lines": 120,
+      "top_level_objects": [
+        "DynamicPillarFeatureNet"
+      ],
+      "sha256": "d2c7f9dcbe1871d38192010b9765c028a9cc84c32fbf1012108a91dc213a56ab",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillarnet_modules/lss_fpn.py",
+      "lines": 127,
+      "top_level_objects": [
+        "FPN_LSS"
+      ],
+      "sha256": "e0cb24a5db671172b242e146acedb1e3b8508010363fb939e8a0d6bfe546c53b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillarnet_modules/pcnres18.py",
+      "lines": 281,
+      "top_level_objects": [
+        "build_norm_layer",
+        "post_act_block_dense",
+        "replace_feature",
+        "conv2D3x3",
+        "Sparse2DBasicBlockV",
+        "Sparse2DBasicBlock",
+        "ConvAlgo",
+        "SpMiddlePillarEncoder18"
+      ],
+      "sha256": "4025555646a05fc912e8346434cf29507160ed361d269da83dd504f299bfcb5a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/pillarnet_modules/rpn.py",
+      "lines": 343,
+      "top_level_objects": [
+        "xavier_init",
+        "Sequential",
+        "build_norm_layer",
+        "RPNV2",
+        "SECONDFPN"
+      ],
+      "sha256": "eb57dfd9b1afb761611703a6802820c30b720e6671d39fe81343a7a5369c11f9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/radar_occupancy.py",
+      "lines": 250,
+      "top_level_objects": [
+        "Focal_Loss",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "bias_init_with_prob",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "RadarOccupancy"
+      ],
+      "sha256": "360969a28a2bf10314fbbba75cb38e06de75fdde8b31c9286e5e6b5250222ae6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/radar_occupancy_2d_v2.py",
+      "lines": 430,
+      "top_level_objects": [
+        "SE_Block",
+        "Focal_Loss",
+        "gaussian_2d",
+        "gauss_blur",
+        "Conv2DCollapse",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "bias_init_with_prob",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "RadarOccupancy2DV2"
+      ],
+      "sha256": "e2067a216458756a02f3157ac5db353cdde35a54ef2bba86a254f4e04788cc8d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/simple_sampler.py",
+      "lines": 116,
+      "top_level_objects": [
+        "SE_Block",
+        "SimpleSampler"
+      ],
+      "sha256": "3c8cfa2421c656b1eed4d432ebb306dd2718b947c403f836a2884663f93bea41",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_3d/vfe/vfe_template.py",
+      "lines": 22,
+      "top_level_objects": [
+        "VFETemplate"
+      ],
+      "sha256": "8296bc3970fc12c5cbb7a5e18d1c92ffef254e47f621fa572f4c61b941ad3ab3",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_image/__init__.py",
+      "lines": 4,
+      "top_level_objects": [],
+      "sha256": "fb11777857326046348a0482864c29aff06fd10382434e27e16f2a3200b753fa",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_image/img_neck/__init__.py",
+      "lines": 4,
+      "top_level_objects": [],
+      "sha256": "c979cf70707bc7560721045aec3167f8e855ec054049323b39de9d3c1943afd6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_image/img_neck/generalized_lss.py",
+      "lines": 76,
+      "top_level_objects": [
+        "GeneralizedLSSFPN"
+      ],
+      "sha256": "bb2b43c10af7ea801386b9d9de4c1ac493ccae1bc16079c714077a4c7941eae0",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/backbones_image/swin.py",
+      "lines": 736,
+      "top_level_objects": [
+        "WindowMSA",
+        "ShiftWindowMSA",
+        "SwinBlock",
+        "SwinBlockSequence",
+        "SwinTransformer"
+      ],
+      "sha256": "048f56613f34518082e7bccffdae39addd22557b0cb62c657ba1d621623d208c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/__init__.py",
+      "lines": 21,
+      "top_level_objects": [],
+      "sha256": "6564eedbf08a7a8fa12d72bba6438b074eb9e4201a57a8c308a4f52099a7aec2",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/anchor_head_multi.py",
+      "lines": 373,
+      "top_level_objects": [
+        "SingleHead",
+        "AnchorHeadMulti"
+      ],
+      "sha256": "f7f883dabbc9632249a55dc757ce873bb2bb9f32c3f8ec77560a3eee60a19a1c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/anchor_head_single.py",
+      "lines": 75,
+      "top_level_objects": [
+        "AnchorHeadSingle"
+      ],
+      "sha256": "bdbee505985552b79e471232f6e65a57ddde9fb469566c7bbc84e1811f38c3c9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/anchor_head_template.py",
+      "lines": 275,
+      "top_level_objects": [
+        "AnchorHeadTemplate"
+      ],
+      "sha256": "8bf7cb90143136c51217efc14c9131558429a3f519780be8142bd92e9c863eb1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/center_head.py",
+      "lines": 416,
+      "top_level_objects": [
+        "SeparateHead",
+        "CenterHead"
+      ],
+      "sha256": "c4b576d0c83282d33d490f9b6150074b5d6e533d41533729a51380f38667dcc1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/point_head_box.py",
+      "lines": 115,
+      "top_level_objects": [
+        "PointHeadBox"
+      ],
+      "sha256": "a196064cfb046c1d9c358ebc4aeeec7b30070f105dfee8fa845a46b278351b24",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/point_head_simple.py",
+      "lines": 91,
+      "top_level_objects": [
+        "PointHeadSimple"
+      ],
+      "sha256": "cc15a81fe264a30956f17d8d5456d64e712e34eb9aace3fc2593a2f4608cdf23",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/point_head_template.py",
+      "lines": 210,
+      "top_level_objects": [
+        "PointHeadTemplate"
+      ],
+      "sha256": "86c86fba31dbfc3507f2ba0c6d91c22f9bd3b538496a239ca496d28e88e0c288",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/point_intra_part_head.py",
+      "lines": 127,
+      "top_level_objects": [
+        "PointIntraPartOffsetHead"
+      ],
+      "sha256": "0f1045bb30aaa4934c0a6a223353fba9e625186f2e4c358e6121a95791083f16",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/target_assigner/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/target_assigner/anchor_generator.py",
+      "lines": 79,
+      "top_level_objects": [
+        "AnchorGenerator"
+      ],
+      "sha256": "c0c6e0992a94b614533c993a1e938dceca0f007b602cf65b059d7a9e2786d6ff",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/target_assigner/atss_target_assigner.py",
+      "lines": 141,
+      "top_level_objects": [
+        "ATSSTargetAssigner"
+      ],
+      "sha256": "371bca0e2306fb91019bdc09355daf484846013ad92370d4514a962fbdbe331f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/target_assigner/axis_aligned_target_assigner.py",
+      "lines": 210,
+      "top_level_objects": [
+        "AxisAlignedTargetAssigner"
+      ],
+      "sha256": "6feee25c0ef940ae38d5845afe38275a8b554564bdc95abac6075db82118dfa6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/target_assigner/hungarian_assigner.py",
+      "lines": 131,
+      "top_level_objects": [
+        "height_overlaps",
+        "overlaps",
+        "HungarianAssigner3D"
+      ],
+      "sha256": "292fad541a73669f3de47b54848930f0b4b39eab3876e181c006dc91b4667d70",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/transfusion_head.py",
+      "lines": 479,
+      "top_level_objects": [
+        "SeparateHead_Transfusion",
+        "TransFusionHead"
+      ],
+      "sha256": "6ec3cb0845eb24358c52caa1102e46fee6022f4c29306275a5c529f354390bca",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/dense_heads/voxelnext_head.py",
+      "lines": 559,
+      "top_level_objects": [
+        "SeparateHead",
+        "VoxelNeXtHead"
+      ],
+      "sha256": "6378a56ef1cceed4db7358ba844ff1314fe660c1d060748045912cd4d044d0bd",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/PartA2_net.py",
+      "lines": 31,
+      "top_level_objects": [
+        "PartA2Net"
+      ],
+      "sha256": "3723bc189909bcffd189c5da8a05fe9b5a4629cee43b73db02e60eec439a87bd",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/__init__.py",
+      "lines": 46,
+      "top_level_objects": [
+        "build_detector"
+      ],
+      "sha256": "e1e8fe12332fa4b39671983fbadbebec887dbe753792845960f3e7536a3e1216",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/bevfusion.py",
+      "lines": 101,
+      "top_level_objects": [
+        "BevFusion"
+      ],
+      "sha256": "63b7487a22f73fdb0486a731bdfdc1e151d045d5e73592699e7c948f46593e23",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/caddn.py",
+      "lines": 109,
+      "top_level_objects": [
+        "CaDDN"
+      ],
+      "sha256": "b83bc8e783852b3b290d5d2952c524777b02a146e1c7240fe262f7ff9aa952b6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/centerpoint.py",
+      "lines": 50,
+      "top_level_objects": [
+        "CenterPoint"
+      ],
+      "sha256": "8113ab3518631be2120708c6d6f158f7c0611c51e8644d99c5d1266add2b035e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/detector3d_template.py",
+      "lines": 519,
+      "top_level_objects": [
+        "Detector3DTemplate"
+      ],
+      "sha256": "1aec0b478e457cfe21dc10dbfedcd2532ab8c1e31275312798ab52d3e8c9212a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/mppnet.py",
+      "lines": 181,
+      "top_level_objects": [
+        "MPPNet"
+      ],
+      "sha256": "e179befcea4ea0fb2b69922673ed1fa244589cae60fda6de1124b9995fae3022",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/mppnet_e2e.py",
+      "lines": 222,
+      "top_level_objects": [
+        "MPPNetE2E"
+      ],
+      "sha256": "add29f5e93bcd0dc0ad7d3e00a98b2557808c5da111b1a178877ae7609b6819c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/pillarnet.py",
+      "lines": 50,
+      "top_level_objects": [
+        "PillarNet"
+      ],
+      "sha256": "fadb3291e30324f9a13313e97fac6203046e2926abc9b17318875a23f225c98b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/point_rcnn.py",
+      "lines": 30,
+      "top_level_objects": [
+        "PointRCNN"
+      ],
+      "sha256": "3dbbc0752f198684a0c8cb100cd50a09777ee1619aa6de4c7d5af018430effab",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/pointpillar.py",
+      "lines": 34,
+      "top_level_objects": [
+        "PointPillar"
+      ],
+      "sha256": "fa4e9b6ce1efa6f29cc8f6738c546636c085b083348fea14482f9bbd54bf61ee",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/pv_rcnn.py",
+      "lines": 36,
+      "top_level_objects": [
+        "PVRCNN"
+      ],
+      "sha256": "8da9a24079b2811b9c9b08744642ce156df6333bdc03ed4c513cb7de494b1449",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/pv_rcnn_plusplus.py",
+      "lines": 53,
+      "top_level_objects": [
+        "PVRCNNPlusPlus"
+      ],
+      "sha256": "317ef632836ceb94e47d9d3d49aed49d0f0eb09b223be526d096318d9839b08a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/second_net.py",
+      "lines": 34,
+      "top_level_objects": [
+        "SECONDNet"
+      ],
+      "sha256": "6d21a1f1ad2c27206115373d10750b862ad508883478b2d23c6afc06752cd087",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/second_net_iou.py",
+      "lines": 177,
+      "top_level_objects": [
+        "SECONDNetIoU"
+      ],
+      "sha256": "3be0e3763b4b024c392cea6c772f577909d5962ab3dd4a470624a50530670286",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/transfusion.py",
+      "lines": 50,
+      "top_level_objects": [
+        "TransFusion"
+      ],
+      "sha256": "46cba7e24cfc0122c68488b6384c9a9bc1b0e5eb0d93991593bd9d66d55a389f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/voxel_rcnn.py",
+      "lines": 37,
+      "top_level_objects": [
+        "VoxelRCNN"
+      ],
+      "sha256": "5235ef40ea145e5fac21cffefd9faaa8d16e229f6a904a2ce5963c955efafe79",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/detectors/voxelnext.py",
+      "lines": 44,
+      "top_level_objects": [
+        "VoxelNeXt"
+      ],
+      "sha256": "36c5a70f4e3da861b443c853ab73db249b0451dfa144a44f68a61089cf9aa1f3",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/fusion/__init__.py",
+      "lines": 11,
+      "top_level_objects": [],
+      "sha256": "eb96c7140aa70b762dbbbf18a7f94343eeb76eb719bc6226b09a4a52f648512c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/fusion/fusion_after_bev_anchor_groups.py",
+      "lines": 277,
+      "top_level_objects": [
+        "FusionAfterBEVAnchorGroups"
+      ],
+      "sha256": "63df0eb3bab662622e543cc584d67db6762c126bad435af28eea2eb9cd74b3fa",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/fusion/fusion_after_bev_local_attention.py",
+      "lines": 99,
+      "top_level_objects": [
+        "FusionAfterBEVLocalAttention"
+      ],
+      "sha256": "a0dad1d3102908fba3a132a06ef7dfee4ddec62d6392a929f833192a6ffee249",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/fusion/fusion_after_bev_se_direct.py",
+      "lines": 59,
+      "top_level_objects": [
+        "SE_Block",
+        "FusionAfterBEVSEDirect"
+      ],
+      "sha256": "5052c88fb8e9fda227ed4f6ed4dde1119a1389a58ada5654f26a7fc796964f2c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/basic_block_2d.py",
+      "lines": 34,
+      "top_level_objects": [
+        "BasicBlock2D"
+      ],
+      "sha256": "8bd59d1aa2bb73349593366a3ccf9e8662941b9cafa835e23a91bfd8ff9d8faf",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/centernet_utils.py",
+      "lines": 385,
+      "top_level_objects": [
+        "gaussian_radius",
+        "gaussian2D",
+        "draw_gaussian_to_heatmap",
+        "_nms",
+        "gaussian3D",
+        "draw_gaussian_to_heatmap_voxels",
+        "circle_nms",
+        "_circle_nms",
+        "_gather_feat",
+        "_transpose_and_gather_feat",
+        "_topk",
+        "decode_bbox_from_heatmap",
+        "_topk_1d",
+        "gather_feat_idx",
+        "decode_bbox_from_voxels_nuscenes",
+        "decode_bbox_from_pred_dicts"
+      ],
+      "sha256": "a49047176c35ee1f603495aee0c2b50701bead0c79a471be2fbc5aff8e95d763",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/dsvt_utils.py",
+      "lines": 150,
+      "top_level_objects": [
+        "PositionEmbeddingLearned",
+        "get_window_coors",
+        "get_pooling_index",
+        "get_continous_inds"
+      ],
+      "sha256": "55afedadd97f254679d52cedd1b0ded4709b2561897e90325049a048d4b2fe02",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/model_nms_utils.py",
+      "lines": 107,
+      "top_level_objects": [
+        "class_agnostic_nms",
+        "multi_classes_nms",
+        "class_specific_nms"
+      ],
+      "sha256": "634fd6b4618e72c336c04ff01add1bdfaec6845b79a12171ae81803d6b59ac6e",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/mppnet_utils.py",
+      "lines": 420,
+      "top_level_objects": [
+        "PointNetfeat",
+        "PointNet",
+        "MLP",
+        "SpatialMixerBlock",
+        "Transformer",
+        "TransformerEncoder",
+        "TransformerEncoderLayer",
+        "_get_activation_fn",
+        "FFN",
+        "build_transformer"
+      ],
+      "sha256": "977cb9e49423a8dba3d35335539f0c775d05b6c4d4b1a2c8edeff988778e79c4",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/swin_utils.py",
+      "lines": 659,
+      "top_level_objects": [
+        "_ntuple",
+        "constant_init",
+        "trunc_normal_init",
+        "_no_grad_trunc_normal_",
+        "trunc_normal_",
+        "drop_path",
+        "DropPath",
+        "FFN",
+        "nlc_to_nchw",
+        "nchw_to_nlc",
+        "AdaptivePadding",
+        "PatchEmbed",
+        "PatchMerging",
+        "inverse_sigmoid",
+        "swin_converter"
+      ],
+      "sha256": "6286ad61d1d58d3735a7a62bc6d1672417014bc69eb3c211ff52a108a1994353",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/model_utils/transfusion_utils.py",
+      "lines": 102,
+      "top_level_objects": [
+        "clip_sigmoid",
+        "PositionEmbeddingLearned",
+        "TransformerDecoderLayer"
+      ],
+      "sha256": "76b7c27b20f984a82a7b7cb62575c5eddd389cf2498cb7572c4a2cf6b6d7d41c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/__init__.py",
+      "lines": 19,
+      "top_level_objects": [],
+      "sha256": "2a6e4a051962d3e2ac2d7391c102d9f4c40bb483e3ad518fe08cc3cf8a1321ef",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/mppnet_head.py",
+      "lines": 992,
+      "top_level_objects": [
+        "ProposalTargetLayerMPPNet",
+        "MPPNetHead"
+      ],
+      "sha256": "7376a607236620d26dab4f17ad58c753b4464ab425e754a14dd1328069cf40b6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/mppnet_memory_bank_e2e.py",
+      "lines": 581,
+      "top_level_objects": [
+        "MPPNetHeadE2E"
+      ],
+      "sha256": "d5778858a76b69a53ce7c62cc8c73c7ab6747f23a59437d8ec8e03b6ce0c1723",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/partA2_head.py",
+      "lines": 224,
+      "top_level_objects": [
+        "PartA2FCHead"
+      ],
+      "sha256": "cd8bf9356e1d8ddcea50a0769cb59bb63cc8be46baa7a677d19d5c3586f8c4b6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/pointrcnn_head.py",
+      "lines": 179,
+      "top_level_objects": [
+        "PointRCNNHead"
+      ],
+      "sha256": "2a783777f787a8714d39baff08a74ffb2cab2b94a6d0fbf69798d7e6783058d3",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/pvrcnn_head.py",
+      "lines": 175,
+      "top_level_objects": [
+        "PVRCNNHead"
+      ],
+      "sha256": "617a0c44d2108c4fa77e01e9ae9bd769c91bb024e33edfe73d6c659f88d86ae1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/roi_head_template.py",
+      "lines": 261,
+      "top_level_objects": [
+        "RoIHeadTemplate"
+      ],
+      "sha256": "408edb9f29f7a9690added19dc8b5ff4ea11c9bd8f0725d0aefaa225fe061216",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/second_head.py",
+      "lines": 188,
+      "top_level_objects": [
+        "SECONDHead"
+      ],
+      "sha256": "a484362d2f89dd25287555de1b560650904f098596ddf7cccd58af9b6dbc77d4",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/target_assigner/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/target_assigner/proposal_target_layer.py",
+      "lines": 228,
+      "top_level_objects": [
+        "ProposalTargetLayer"
+      ],
+      "sha256": "9d635d36c27026497e68cff5415b5b84454f27f71cda2f25e6eb0b165718f448",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/roi_heads/voxelrcnn_head.py",
+      "lines": 262,
+      "top_level_objects": [
+        "VoxelRCNNHead"
+      ],
+      "sha256": "8fd133eb11b9e20ac3fdebbd512790681230ebe36500606f2b49f48aefe0030c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/view_transforms/__init__.py",
+      "lines": 4,
+      "top_level_objects": [],
+      "sha256": "0fe08d48996ab1f4240aa1aa2138ce6d1347fff5e3f52712b0076c8f652d9fe1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/models/view_transforms/depth_lss.py",
+      "lines": 258,
+      "top_level_objects": [
+        "gen_dx_bx",
+        "DepthLSSTransform"
+      ],
+      "sha256": "0831d1de05fe177b58dae5b213e97e77cc30906eddae9abeb6030d03740715f7",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "e7938bf376fab1b2ed87a6a63b6a62b7d81c0c8bf6741b5c79dd1a331ca1c901",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool/bev_pool.py",
+      "lines": 97,
+      "top_level_objects": [
+        "QuickCumsum",
+        "QuickCumsumCuda",
+        "bev_pool"
+      ],
+      "sha256": "111cceed3ad2381864e298284309e7aad7a2014ed3671b8ebe4ead1957ab0f1f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool_v2/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "8dbecc653f5c8f7a9ad3c437b6375f48a4a2d46d0da6a10edd7e6f63b6242c6b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool_v2/bev_pool.py",
+      "lines": 176,
+      "top_level_objects": [
+        "QuickCumsumCuda",
+        "bev_pool_v2",
+        "TRTBEVPoolv2",
+        "test_bev_pool_v2"
+      ],
+      "sha256": "f3d6a53b335abab89d43b588dd250a0ea8d5badfca39937bd5b3f7880fda5d36",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool_v2/bev_pool_setup.py",
+      "lines": 47,
+      "top_level_objects": [
+        "make_cuda_ext"
+      ],
+      "sha256": "8ec027881c9d3bc6addfd81fbd3aa1792d4815e2093bb32a5e526d5d978cf074",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/bev_pool_v2/setup.py",
+      "lines": 22,
+      "top_level_objects": [],
+      "sha256": "06011722f263aaa70409c91798f99bf2698efe53279944f73061a825bf8c6416",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/ingroup_inds/ingroup_inds_op.py",
+      "lines": 31,
+      "top_level_objects": [
+        "IngroupIndicesFunction"
+      ],
+      "sha256": "652e082850a357175dc1d03db2a5fa48b215021d096cfb4f356adf0b3e99c0c5",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/iou3d_nms/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/iou3d_nms/iou3d_nms_utils.py",
+      "lines": 189,
+      "top_level_objects": [
+        "boxes_bev_iou_cpu",
+        "boxes_iou_bev",
+        "boxes_iou3d_gpu",
+        "boxes_aligned_iou3d_gpu",
+        "nms_gpu",
+        "nms_normal_gpu",
+        "paired_boxes_iou3d_gpu"
+      ],
+      "sha256": "662badf016d033832b2671b5ea9f5885a47053f67f3aac380333804c84a3284a",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pillar_ops/group_utils.py",
+      "lines": 58,
+      "top_level_objects": [
+        "FlattenIndices",
+        "GatherFeature"
+      ],
+      "sha256": "6da0a4d90d4abb77bae93a184a6b575cedf162670e3bd29b36571976400f3ef9",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pillar_ops/pillar_modules.py",
+      "lines": 84,
+      "top_level_objects": [
+        "PillarMaxPooling"
+      ],
+      "sha256": "63ee40c21b9404e35a3b30157dd2cdea2f4ffe7f697afe1cc20027e4db346548",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pillar_ops/pillar_utils.py",
+      "lines": 138,
+      "top_level_objects": [
+        "generate_pillar_indices",
+        "bev_spatial_shape",
+        "PillarQueryAndGroup",
+        "GenPillarsIndices",
+        "GenIndicePairs"
+      ],
+      "sha256": "edd925fc80c1317e9ab034d57b1c5cb8b4849028523c36e07ba48e3277916ac0",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pillar_ops/scatter_utils.py",
+      "lines": 46,
+      "top_level_objects": [
+        "ScatterMaxFunction"
+      ],
+      "sha256": "13c4835eda169882a8baabf6e01bda084518ee30d878c62c9707e12b54fff534",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pillar_ops/setup.py",
+      "lines": 22,
+      "top_level_objects": [],
+      "sha256": "c1a318825380775e5b6e059f51bb19a5b00a0da1410947c7d71fed725bdd8c9d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_batch/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_batch/pointnet2_modules.py",
+      "lines": 174,
+      "top_level_objects": [
+        "_PointnetSAModuleBase",
+        "PointnetSAModuleMSG",
+        "PointnetSAModule",
+        "PointnetFPModule"
+      ],
+      "sha256": "cdb233722bdb2aae764b5f2fe979e0b622f546ea9039823abcaa45b8474dfe80",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_batch/pointnet2_utils.py",
+      "lines": 290,
+      "top_level_objects": [
+        "FarthestPointSampling",
+        "GatherOperation",
+        "ThreeNN",
+        "ThreeInterpolate",
+        "GroupingOperation",
+        "BallQuery",
+        "QueryAndGroup",
+        "GroupAll"
+      ],
+      "sha256": "1081b177ef77e5a1f897eb032bc3f91b1a44cd1b20f8da45015281629919f831",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_stack/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_stack/pointnet2_modules.py",
+      "lines": 470,
+      "top_level_objects": [
+        "build_local_aggregation_module",
+        "StackSAModuleMSG",
+        "StackPointnetFPModule",
+        "VectorPoolLocalInterpolateModule",
+        "VectorPoolAggregationModule",
+        "VectorPoolAggregationModuleMSG"
+      ],
+      "sha256": "beab0c039bdb71b1c7fccfe0967ebe1c85b6db5e862e4c812353901cd10764a8",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_stack/pointnet2_utils.py",
+      "lines": 457,
+      "top_level_objects": [
+        "BallQuery",
+        "GroupingOperation",
+        "QueryAndGroup",
+        "FarthestPointSampling",
+        "StackFarthestPointSampling",
+        "ThreeNN",
+        "ThreeInterpolate",
+        "ThreeNNForVectorPoolByTwoStep",
+        "VectorPoolWithVoxelQuery"
+      ],
+      "sha256": "4875fd1e977e02dd29a233b498fb682737fbe9abd3478c8cfedb5ac3e7f98a6c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_stack/voxel_pool_modules.py",
+      "lines": 131,
+      "top_level_objects": [
+        "NeighborVoxelSAModuleMSG"
+      ],
+      "sha256": "418623dde430e1525259d85bce121f38b39123db9c7999a457f37ca8dab5e557",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/pointnet2/pointnet2_stack/voxel_query_utils.py",
+      "lines": 100,
+      "top_level_objects": [
+        "VoxelQuery",
+        "VoxelQueryAndGrouping"
+      ],
+      "sha256": "901849e130e2b23675913a54aacf6b9388adddf7eb45227dd82f518e1a4929d6",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/roiaware_pool3d/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/roiaware_pool3d/roiaware_pool3d_utils.py",
+      "lines": 111,
+      "top_level_objects": [
+        "points_in_boxes_cpu",
+        "points_in_boxes_gpu",
+        "RoIAwarePool3d",
+        "RoIAwarePool3dFunction"
+      ],
+      "sha256": "e7e5b82681ae1640741a7781d4730838d86d85ff4b1a23dcadaf555162ca2882",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/roipoint_pool3d/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/ops/roipoint_pool3d/roipoint_pool3d_utils.py",
+      "lines": 67,
+      "top_level_objects": [
+        "RoIPointPool3d",
+        "RoIPointPool3dFunction"
+      ],
+      "sha256": "fac508a6b3bb89e40ab98975e54bca0ace3c4b1cde62b94777caf2b7c81adba0",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/box_coder_utils.py",
+      "lines": 222,
+      "top_level_objects": [
+        "ResidualCoder",
+        "PreviousResidualDecoder",
+        "PreviousResidualRoIDecoder",
+        "PointResidualCoder"
+      ],
+      "sha256": "279e224f8fe299a6e8998daec037b4a439e8ff335ccae16ab258255cfb77164f",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/box_utils.py",
+      "lines": 440,
+      "top_level_objects": [
+        "in_hull",
+        "boxes_to_corners_3d",
+        "corners_rect_to_camera",
+        "mask_boxes_outside_range_numpy",
+        "remove_points_in_boxes3d",
+        "boxes3d_kitti_camera_to_lidar",
+        "boxes3d_kitti_fakelidar_to_lidar",
+        "boxes3d_kitti_lidar_to_fakelidar",
+        "enlarge_box3d",
+        "boxes3d_lidar_to_kitti_camera",
+        "boxes3d_to_corners3d_kitti_camera",
+        "boxes3d_kitti_camera_to_imageboxes",
+        "boxes_iou_normal",
+        "boxes3d_lidar_to_aligned_bev_boxes",
+        "boxes3d_nearest_bev_iou",
+        "area",
+        "pairwise_iou",
+        "center_to_corner2d",
+        "bbox3d_overlaps_diou"
+      ],
+      "sha256": "9d4d769dbcc63619d1715a6f3ceb952ae4e4790b938b770a0ec29b33683fb73d",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/calibration_kitti.py",
+      "lines": 125,
+      "top_level_objects": [
+        "get_calib_from_file",
+        "Calibration"
+      ],
+      "sha256": "d1bcc3d0707488919e29f6f91ba464bf4118eed7c6c684a0a7d535bb52e7bdda",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/common_utils.py",
+      "lines": 297,
+      "top_level_objects": [
+        "check_numpy_to_torch",
+        "limit_period",
+        "drop_info_with_name",
+        "rotate_points_along_z",
+        "angle2matrix",
+        "mask_points_by_range",
+        "get_voxel_centers",
+        "create_logger",
+        "set_random_seed",
+        "worker_init_fn",
+        "get_pad_params",
+        "keep_arrays_by_name",
+        "init_dist_slurm",
+        "init_dist_pytorch",
+        "get_dist_info",
+        "merge_results_dist",
+        "scatter_point_inds",
+        "generate_voxel2pinds",
+        "sa_create",
+        "AverageMeter"
+      ],
+      "sha256": "f05945a2947f36dfcb588599c94e6e4f78abda3d1e54652cc6bb54b5759271f1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/commu_utils.py",
+      "lines": 182,
+      "top_level_objects": [
+        "get_world_size",
+        "get_rank",
+        "is_main_process",
+        "synchronize",
+        "all_gather",
+        "reduce_dict",
+        "average_reduce_value",
+        "all_reduce",
+        "concat_all_gather"
+      ],
+      "sha256": "687af0dee41322ec7f3b21d56ed6fc26718edd2028c20dfc15a681cd4a0e67d1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/loss_utils.py",
+      "lines": 649,
+      "top_level_objects": [
+        "SigmoidFocalClassificationLoss",
+        "WeightedSmoothL1Loss",
+        "WeightedL1Loss",
+        "WeightedCrossEntropyLoss",
+        "get_corner_loss_lidar",
+        "compute_fg_mask",
+        "neg_loss_cornernet",
+        "neg_loss_sparse",
+        "FocalLossCenterNet",
+        "_reg_loss",
+        "_gather_feat",
+        "_transpose_and_gather_feat",
+        "RegLossCenterNet",
+        "FocalLossSparse",
+        "RegLossSparse",
+        "IouLossSparse",
+        "IouRegLossSparse",
+        "L1Loss",
+        "GaussianFocalLoss",
+        "calculate_iou_loss_centerhead",
+        "calculate_iou_reg_loss_centerhead"
+      ],
+      "sha256": "87344cdf81530a11f83e9d28a72edef0d8553e054c6d1275e3330a4a585ff333",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/object3d_custom.py",
+      "lines": 83,
+      "top_level_objects": [
+        "get_objects_from_label",
+        "cls_type_to_id",
+        "Object3d"
+      ],
+      "sha256": "901bf40f05cba78726e4aa854e47d5015bcc62c3810f907a3d1b293adb44eb0c",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/object3d_kitti.py",
+      "lines": 83,
+      "top_level_objects": [
+        "get_objects_from_label",
+        "cls_type_to_id",
+        "Object3d"
+      ],
+      "sha256": "856707463846ae570112423246af9bd84a78a5442b81d51befef27755d30af8b",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/rotate_iou_cpu.py",
+      "lines": 273,
+      "top_level_objects": [
+        "div_up",
+        "triangle_area",
+        "area",
+        "sort_vertex_in_convex_polygon",
+        "line_segment_intersection",
+        "line_segment_intersection_v1",
+        "point_in_quadrilateral",
+        "quadrilateral_intersection",
+        "rbbox_to_corners",
+        "inter",
+        "instance_iou_eval",
+        "rotate_iou_eval"
+      ],
+      "sha256": "aa4fd2ef5ec755482acc949293ea7298a5d6ec8a00910c9cce1c9a2fbf1db7e1",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/spconv_utils.py",
+      "lines": 38,
+      "top_level_objects": [
+        "find_all_spconv_keys",
+        "replace_feature"
+      ],
+      "sha256": "7b92a5d4bee7c6a5fcdfe5ed106c5061eba7e17f5ea8f62859ec68ef9a5b81ef",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/transform_utils.py",
+      "lines": 91,
+      "top_level_objects": [
+        "project_to_image",
+        "normalize_coords",
+        "bin_depths"
+      ],
+      "sha256": "1a5adfa975359d27a7439475f0e2fbd2286e72e29aba8d5b05971d1ba1e423a8",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/utils/vod_utils.py",
+      "lines": 762,
+      "top_level_objects": [
+        "get_thresholds",
+        "clean_data",
+        "image_box_overlap",
+        "bev_box_overlap",
+        "d3_box_overlap_kernel",
+        "d3_box_overlap",
+        "compute_statistics_jit",
+        "get_split_parts",
+        "fused_compute_statistics",
+        "calculate_iou_partly",
+        "_prepare_data",
+        "eval_class",
+        "get_m_ap",
+        "get_m_ap_r40",
+        "do_eval",
+        "get_official_eval_result"
+      ],
+      "sha256": "edd1d2f7f93c621364da4cbe0b4c50758f97d8062299f6b0424439e364192207",
+      "parse_error": null
+    },
+    {
+      "path": "pcdet/version.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "8b9f92cc293eb045840342bf7931b396918a18f85f66a7256fd5eeee831bf107",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/__init__.py",
+      "lines": 26,
+      "top_level_objects": [],
+      "sha256": "20c1d6cb6e6e33d6425477154437c9bc49cc01c3b8db0af164a00a6dddf3e9d0",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/config.py",
+      "lines": 114,
+      "top_level_objects": [
+        "add_maskformer2_config"
+      ],
+      "sha256": "8a5705ab39a8b1aa9ec2e71aaac38d618c6d3aacc5e7b2b0c9559d88e88cd819",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/__init__.py",
+      "lines": 2,
+      "top_level_objects": [],
+      "sha256": "1ada284520fea06c42f2d5c1391213fdc7f8e7357341d692335aa90547e931e7",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "1f45f6a979b53c81ac85894aae6f474f070379b5619abd6ce74204188f97bbf3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/coco_instance_new_baseline_dataset_mapper.py",
+      "lines": 189,
+      "top_level_objects": [
+        "convert_coco_poly_to_mask",
+        "build_transform_gen",
+        "COCOInstanceNewBaselineDatasetMapper"
+      ],
+      "sha256": "60ceca7d5c472dcee5cedcad545bb49be569d8263ee1f871b68851091a1566a3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/coco_panoptic_new_baseline_dataset_mapper.py",
+      "lines": 165,
+      "top_level_objects": [
+        "build_transform_gen",
+        "COCOPanopticNewBaselineDatasetMapper"
+      ],
+      "sha256": "1bb64545e261fb5cac91eae132b1e64e5751c56bdfdc38f2ab29b2e0955ec8b6",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/mask_former_instance_dataset_mapper.py",
+      "lines": 180,
+      "top_level_objects": [
+        "MaskFormerInstanceDatasetMapper"
+      ],
+      "sha256": "25cda8074a44fc1b3215bcb71ea5375da9daf075091250770e40556ab3aac1a2",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/mask_former_panoptic_dataset_mapper.py",
+      "lines": 165,
+      "top_level_objects": [
+        "MaskFormerPanopticDatasetMapper"
+      ],
+      "sha256": "94e84ee0395c2d8ff62a064884645fe903a4d3ef5aa42a81aec17002a1caf20c",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/dataset_mappers/mask_former_semantic_dataset_mapper.py",
+      "lines": 184,
+      "top_level_objects": [
+        "MaskFormerSemanticDatasetMapper"
+      ],
+      "sha256": "b7b513d5dbfd8306a3092ee6ef9f47d70daaaec1efb90add81258833cae3b90f",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/__init__.py",
+      "lines": 10,
+      "top_level_objects": [],
+      "sha256": "1ef8bb871c49b6d4bf5e655fcf62e1ddf77e0cf1d6f9b82f01d3f31ed255f7de",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_ade20k_full.py",
+      "lines": 964,
+      "top_level_objects": [
+        "_get_ade20k_full_meta",
+        "register_all_ade20k_full"
+      ],
+      "sha256": "0b1483c4c21b520984c066ee324f66948286a89195a7bc1fd07ca6af2ec7fbdf",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_ade20k_instance.py",
+      "lines": 53,
+      "top_level_objects": [
+        "_get_ade_instances_meta",
+        "register_all_ade20k_instance"
+      ],
+      "sha256": "ce50005487184a70b7ecdea0d7ac7cba2fdcdc1caebf2eeb5e3d9d98bf96ecd6",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_ade20k_panoptic.py",
+      "lines": 390,
+      "top_level_objects": [
+        "load_ade20k_panoptic_json",
+        "register_ade20k_panoptic",
+        "get_metadata",
+        "register_all_ade20k_panoptic"
+      ],
+      "sha256": "947ad32480e37838018cd05c6aba4a25238b5274f2a3f3ba38ecdd458a2747fa",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_coco_panoptic_annos_semseg.py",
+      "lines": 181,
+      "top_level_objects": [
+        "get_metadata",
+        "load_coco_panoptic_json",
+        "register_coco_panoptic_annos_sem_seg",
+        "register_all_coco_panoptic_annos_sem_seg"
+      ],
+      "sha256": "7908d4e1d4645c0ac149fb52db4835599d361a3c4d366150f66070fd352eb135",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_coco_stuff_10k.py",
+      "lines": 223,
+      "top_level_objects": [
+        "_get_coco_stuff_meta",
+        "register_all_coco_stuff_10k"
+      ],
+      "sha256": "b5a98bee10763b0b880810370cd992f20666b561a02a1038924d627d2bd4f1c8",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_mapillary_vistas.py",
+      "lines": 507,
+      "top_level_objects": [
+        "_get_mapillary_vistas_meta",
+        "register_all_mapillary_vistas"
+      ],
+      "sha256": "1cbb3c0b5402dec07bde5b0dc76df478aaa28d07c0bf7b26d65f7eaf33e7882e",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/data/datasets/register_mapillary_vistas_panoptic.py",
+      "lines": 508,
+      "top_level_objects": [
+        "load_mapillary_vistas_panoptic_json",
+        "register_mapillary_vistas_panoptic",
+        "get_metadata",
+        "register_all_mapillary_vistas_panoptic"
+      ],
+      "sha256": "ed310a118a57b1124a829db9298ba04a07036b237f2a49c64c8e7727fdc7fd79",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/evaluation/__init__.py",
+      "lines": 0,
+      "top_level_objects": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/evaluation/instance_evaluation.py",
+      "lines": 107,
+      "top_level_objects": [
+        "InstanceSegEvaluator"
+      ],
+      "sha256": "048fa91325e173610f81f575cfd9a0915e0a4478fe2b1c4ab8908d052164d8f8",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/maskformer_model.py",
+      "lines": 380,
+      "top_level_objects": [
+        "MaskFormer"
+      ],
+      "sha256": "fa52d4f9ccc8055c69a034933809defc5cb487b2cd6331727d07cb104148ec23",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/__init__.py",
+      "lines": 6,
+      "top_level_objects": [],
+      "sha256": "98b64485fe5e3089c94d2a88807a70d3a1fba2d215b1e5a02e16aaa4e05e17ca",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/backbone/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "1f45f6a979b53c81ac85894aae6f474f070379b5619abd6ce74204188f97bbf3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/backbone/swin.py",
+      "lines": 770,
+      "top_level_objects": [
+        "Mlp",
+        "window_partition",
+        "window_reverse",
+        "WindowAttention",
+        "SwinTransformerBlock",
+        "PatchMerging",
+        "BasicLayer",
+        "PatchEmbed",
+        "SwinTransformer",
+        "D2SwinTransformer"
+      ],
+      "sha256": "635c15c182571864acb9e60a5d1ce711d7f65089db036fcb90bad914b805bf61",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/criterion.py",
+      "lines": 263,
+      "top_level_objects": [
+        "dice_loss",
+        "sigmoid_ce_loss",
+        "calculate_uncertainty",
+        "SetCriterion"
+      ],
+      "sha256": "b80c583c1dcfc63f9fbdaea3d0509a7908d161fc348aefdbf6746ffff53a88da",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/matcher.py",
+      "lines": 189,
+      "top_level_objects": [
+        "batch_dice_loss",
+        "batch_sigmoid_ce_loss",
+        "HungarianMatcher"
+      ],
+      "sha256": "3e291b1a04aec536a32c277668256749d99e5bfc66b89ef0cd8cd3942046d905",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/meta_arch/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "1f45f6a979b53c81ac85894aae6f474f070379b5619abd6ce74204188f97bbf3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/meta_arch/mask_former_head.py",
+      "lines": 132,
+      "top_level_objects": [
+        "MaskFormerHead"
+      ],
+      "sha256": "6a14db5621f342f850a170a1a800b7fdba32763183d97c5a501288d728e132b8",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/meta_arch/per_pixel_baseline.py",
+      "lines": 243,
+      "top_level_objects": [
+        "PerPixelBaselineHead",
+        "PerPixelBaselinePlusHead"
+      ],
+      "sha256": "bf5724448d01d02c3585fbb70dad40731491b760b849b1206332a610690a43d6",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "1f45f6a979b53c81ac85894aae6f474f070379b5619abd6ce74204188f97bbf3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/fpn.py",
+      "lines": 312,
+      "top_level_objects": [
+        "build_pixel_decoder",
+        "BasePixelDecoder",
+        "TransformerEncoderOnly",
+        "TransformerEncoderPixelDecoder"
+      ],
+      "sha256": "49baf37b1db167d8a84af226f98b233cf8d9181c026f527e861b6bb88b505e27",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/msdeformattn.py",
+      "lines": 358,
+      "top_level_objects": [
+        "MSDeformAttnTransformerEncoderOnly",
+        "MSDeformAttnTransformerEncoderLayer",
+        "MSDeformAttnTransformerEncoder",
+        "MSDeformAttnPixelDecoder"
+      ],
+      "sha256": "55bd949f108f7b68dbe0a52e96fa5ec6e124e62d2b167caf51ccea493f078f19",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/functions/__init__.py",
+      "lines": 13,
+      "top_level_objects": [],
+      "sha256": "7415ff520ad22f839a4bb3c5c869b4022b776f2d7ab08df8daf94a3bc64079fd",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/functions/ms_deform_attn_func.py",
+      "lines": 70,
+      "top_level_objects": [
+        "MSDeformAttnFunction",
+        "ms_deform_attn_core_pytorch"
+      ],
+      "sha256": "1b5e7f7e45cecedff197ef2b748f90c3664bb33a6c8e0449d9a7be2f0058b7fc",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/modules/__init__.py",
+      "lines": 12,
+      "top_level_objects": [],
+      "sha256": "b72cb718272847a052ec5e8caae1095718438fe2e09b94e9b3acff7b3da7d3f0",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/modules/ms_deform_attn.py",
+      "lines": 125,
+      "top_level_objects": [
+        "_is_power_of_2",
+        "MSDeformAttn"
+      ],
+      "sha256": "e958c034cd2c2695a7141554760ba21ba472ad9a5e0f30f945634a81b91120f5",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/setup.py",
+      "lines": 78,
+      "top_level_objects": [
+        "get_extensions"
+      ],
+      "sha256": "43337887620f7ddc5fd892abaa837c1a4fbdb0fb767c9cfda78a013f80997780",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/pixel_decoder/ops/test.py",
+      "lines": 92,
+      "top_level_objects": [
+        "check_forward_equal_with_pytorch_double",
+        "check_forward_equal_with_pytorch_float",
+        "check_gradient_numerical"
+      ],
+      "sha256": "0eae613a37b1a67f52c2a5a56036fa7787bf398e630a1d386b54a4daee591bde",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/transformer_decoder/__init__.py",
+      "lines": 3,
+      "top_level_objects": [],
+      "sha256": "71d9e04317bb322ee71fdeaf038efa86655de9b8b1f574446e66d34bb3a69fdb",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/transformer_decoder/mask2former_transformer_decoder.py",
+      "lines": 461,
+      "top_level_objects": [
+        "SelfAttentionLayer",
+        "CrossAttentionLayer",
+        "FFNLayer",
+        "_get_activation_fn",
+        "MLP",
+        "MultiScaleMaskedTransformerDecoder"
+      ],
+      "sha256": "d7c15552c82fe7dddb442aeabdb869e76c3dee8f9b67ce1c23d059923e53dc3d",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/transformer_decoder/maskformer_transformer_decoder.py",
+      "lines": 188,
+      "top_level_objects": [
+        "build_transformer_decoder",
+        "StandardTransformerDecoder",
+        "MLP"
+      ],
+      "sha256": "ade13045563dda97f632dcceb1c55955ebe73bfdaf4af2d835a9c4c500194f09",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/transformer_decoder/position_encoding.py",
+      "lines": 64,
+      "top_level_objects": [
+        "PositionEmbeddingSine"
+      ],
+      "sha256": "d01a863b4db23c0a0afb6d7ed599c612dc5df43df3cde2f1577876b2616c2217",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/modeling/transformer_decoder/transformer.py",
+      "lines": 369,
+      "top_level_objects": [
+        "Transformer",
+        "TransformerEncoder",
+        "TransformerDecoder",
+        "TransformerEncoderLayer",
+        "TransformerDecoderLayer",
+        "_get_clones",
+        "_get_activation_fn"
+      ],
+      "sha256": "83d5aee20507bcb809c521cbb8359bf12f8589939cbca6360134f1120147b74c",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/test_time_augmentation.py",
+      "lines": 103,
+      "top_level_objects": [
+        "SemanticSegmentorWithTTA"
+      ],
+      "sha256": "292cc560a56d8d202f52c578943d346910095bd4c18db25e8a14ea318f3cea9a",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/utils/__init__.py",
+      "lines": 1,
+      "top_level_objects": [],
+      "sha256": "1f45f6a979b53c81ac85894aae6f474f070379b5619abd6ce74204188f97bbf3",
+      "parse_error": null
+    },
+    {
+      "path": "mask2former/utils/misc.py",
+      "lines": 111,
+      "top_level_objects": [
+        "_max_by_axis",
+        "NestedTensor",
+        "nested_tensor_from_tensor_list",
+        "_onnx_nested_tensor_from_tensor_list",
+        "is_dist_avail_and_initialized"
+      ],
+      "sha256": "53fc8de4b8f5947fbba0f5a802219c0df1ca0b91133400b7da755cf6a328e672",
+      "parse_error": null
+    },
+    {
+      "path": "hybrid_pts/hybrid_radar_pts_tj4d.py",
+      "lines": 478,
+      "top_level_objects": [
+        "setup_cfg",
+        "get_parser",
+        "test_opencv_video_format",
+        "DatasetTJ4D",
+        "is_within_mask",
+        "gaussian_2d",
+        "add_virtual_mask",
+        "postprocess",
+        "read_file",
+        "test_valid",
+        "process_one_frame",
+        "simple_collate"
+      ],
+      "sha256": "a77897d66f29db0a01454e50a8eb87020998223e1e8c02fc5ec81759a1b7808b",
+      "parse_error": null
+    },
+    {
+      "path": "hybrid_pts/hybrid_radar_pts_vod.py",
+      "lines": 485,
+      "top_level_objects": [
+        "setup_cfg",
+        "get_parser",
+        "test_opencv_video_format",
+        "Datasetvod",
+        "is_within_mask",
+        "gaussian_2d",
+        "add_virtual_mask",
+        "postprocess",
+        "read_file",
+        "test_valid",
+        "process_one_frame",
+        "simple_collate"
+      ],
+      "sha256": "ce46f4bc4616923bcf6f261511af361d54e32f9851c03b588b51a997f96d082c",
+      "parse_error": null
+    },
+    {
+      "path": "hybrid_pts/nusc_image_projection.py",
+      "lines": 92,
+      "top_level_objects": [
+        "to_tensor",
+        "get_obj",
+        "to_batch_tensor",
+        "batch_view_points",
+        "reverse_view_points",
+        "read_file",
+        "projectionV2"
+      ],
+      "sha256": "3f7cc7abacf80328f8cd635857dcbcf597fc054830902a97863511fef14b7400",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/audit_depth_baseline.py",
+      "lines": 181,
+      "top_level_objects": [
+        "describe",
+        "main"
+      ],
+      "sha256": "fe55f90f75511c70ca2325cfea01b807fd0e0b2ac22a26cd1665b0017277953a",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/audit_mask_support.py",
+      "lines": 141,
+      "top_level_objects": [
+        "project_sensor",
+        "depth_stats",
+        "collect",
+        "main"
+      ],
+      "sha256": "b4debef28797d01904199e73c071128245dc75f05853c3e8ffb89fff1b446a90",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/audit_source_indices.py",
+      "lines": 134,
+      "top_level_objects": [
+        "row_key",
+        "lookup_indices",
+        "main"
+      ],
+      "sha256": "dc0db215a0faec10772afbc0bf0715a16ff516c38d03615744118495595809ce",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/common.py",
+      "lines": 148,
+      "top_level_objects": [
+        "frame_ids",
+        "load_real",
+        "read_calib",
+        "lidar_in_radar",
+        "in_range",
+        "make_pairs",
+        "condition",
+        "OffsetNet",
+        "Schedule"
+      ],
+      "sha256": "c178139e6803e072ea8bface06e0dc697c0ebe48761d53faa8e1578643ec6f62",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/compare_four_columns.py",
+      "lines": 110,
+      "top_level_objects": [
+        "raw_radar",
+        "draw",
+        "main"
+      ],
+      "sha256": "675c5f592db4c956d7e0e12d9b7e3156e2edbee744e67031e1531644d5fe743c",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/compare_four_columns_image.py",
+      "lines": 126,
+      "top_level_objects": [
+        "lidar_xyz",
+        "visible_pixels",
+        "draw",
+        "main"
+      ],
+      "sha256": "0af4d4d1e3d26319bf23675c9ff8eebaebd30e1964f2f6fe3bf24c2e269b47ca",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/compare_instance_ablations.py",
+      "lines": 146,
+      "top_level_objects": [
+        "load_export",
+        "main"
+      ],
+      "sha256": "34f0a0f8dc6f526e09f7e0993a35484805c02ab88d6ec172199add9af005ae25",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/compare_same_lidar_pixels.py",
+      "lines": 150,
+      "top_level_objects": [
+        "metrics",
+        "load_virtual",
+        "main"
+      ],
+      "sha256": "c59d9fbf1e04b363677629843b819b5b692e332ca34ed02663b579db4d5bd35b",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/depth_data.py",
+      "lines": 135,
+      "top_level_objects": [
+        "calibration",
+        "project",
+        "unproject",
+        "_record",
+        "make_candidates",
+        "supervised_pairs"
+      ],
+      "sha256": "cb815649981a10853451e22d8112f189e8174f36b5f4401373feed6dc9fef7d3",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/depth_model.py",
+      "lines": 58,
+      "top_level_objects": [
+        "DepthDenoiser",
+        "DepthSchedule"
+      ],
+      "sha256": "69da624acd3ca71fe6be3230ebd03b6e16249dca942537b4083c47cffcb216f0",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/evaluate_depth.py",
+      "lines": 132,
+      "top_level_objects": [
+        "unique_pixel_index",
+        "main"
+      ],
+      "sha256": "4b2ec473a85f6db0f7119ba37e10b8235c290d03eea3e79ea50801a0c9484d9b",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/evaluate_image_depth.py",
+      "lines": 179,
+      "top_level_objects": [
+        "metrics",
+        "main"
+      ],
+      "sha256": "e0c1f8d1a8ab6e3c313e95461aaabddee2a3c27c875d61225d204effd248a745",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/evaluate_radar_prior_diffusion.py",
+      "lines": 267,
+      "top_level_objects": [
+        "metrics",
+        "inference",
+        "export_filter",
+        "lidar_recall",
+        "plot_preview",
+        "main"
+      ],
+      "sha256": "8b67636586c8c5214195c702b62aa9f39621f0bcbbcf648c074711453c041a05",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/export.py",
+      "lines": 107,
+      "top_level_objects": [
+        "predict",
+        "main"
+      ],
+      "sha256": "518851732294dff4d4f1b5bb6fbcac472d349ca97c2fa197c7298af15e00a978",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/export_depth.py",
+      "lines": 90,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "186d458fc9ed17bb1155bb3ce54783a95ea3234339529210cf7c452c0ca49011",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/export_image_depth.py",
+      "lines": 95,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "fe0c09fb6dffcacfea49c088c2cdc92cf76559773aa26db8e5f90def6852cbf0",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/export_instance_depth.py",
+      "lines": 171,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "968ce4d1c9a8c2fdd6489263701095718a2b6f2b6cf6ccca67d01cb95dac729d",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/image_depth_data.py",
+      "lines": 137,
+      "top_level_objects": [
+        "make_image_candidates",
+        "supervised_image_pairs"
+      ],
+      "sha256": "3a19d798bd86cc1a2cf08c9fb6e72ce0114ff4708b6937cb8bc211ee0726938d",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/image_depth_model.py",
+      "lines": 29,
+      "top_level_objects": [
+        "ImageDepthDenoiser"
+      ],
+      "sha256": "a6c9bb691188d4087c2db8cbcb3eed70e479f2bb1b5c2391b16c39e8615eb35e",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/instance_depth_data.py",
+      "lines": 183,
+      "top_level_objects": [
+        "load_instance_groups",
+        "supervised_groups",
+        "collate_groups"
+      ],
+      "sha256": "96c25fe299f3b8b639242c1e741bcbace558d271c614d783945e445f2ba8c09a",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/instance_depth_model.py",
+      "lines": 121,
+      "top_level_objects": [
+        "InstanceDepthDenoiser",
+        "InstanceDepthSchedule"
+      ],
+      "sha256": "ef102b516236d2aa6c5b316a00f3394cabd725b2d155db67fcd73f57f3451397",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/radar_prior_data.py",
+      "lines": 164,
+      "top_level_objects": [
+        "spherical",
+        "xyz_from_spherical",
+        "soft_mask_proxy",
+        "make_candidates",
+        "match_lidar"
+      ],
+      "sha256": "be4c04bb35450c3e5f6f8d15e7cf73352ad0a8077501147759b47351541a4dc5",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/radar_prior_model.py",
+      "lines": 98,
+      "top_level_objects": [
+        "BaseDepthModel",
+        "ResidualDenoiser",
+        "ResidualSchedule"
+      ],
+      "sha256": "d5dcd46d906929de065bfb02487391c9bc5e7ed21b6dd720fcec911595c9c38d",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/scan_shrinkage.py",
+      "lines": 78,
+      "top_level_objects": [
+        "scan",
+        "main"
+      ],
+      "sha256": "5a211f259680338ad42333fb20c212ba970c12905e0b35c5d0b3ded5875006c1",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/segment_one.py",
+      "lines": 204,
+      "top_level_objects": [
+        "class_overrides",
+        "check_checkpoint",
+        "main"
+      ],
+      "sha256": "77407d03e09a4365065bb42f0ef36459b36e94efa1f72c368a36cf10f28b97c0",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/select_test_subset.py",
+      "lines": 107,
+      "top_level_objects": [
+        "source_files",
+        "main"
+      ],
+      "sha256": "8baff0917c7bea4a180e166bc4ad0137d4fbf570fc2872026ee113866f11bfcd",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/summarize_radar_prior.py",
+      "lines": 46,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "a69ace99ad3d6275ad09a76f3a33418de01d22d208647d0ea5e547a86d15dc54",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/train.py",
+      "lines": 106,
+      "top_level_objects": [
+        "collect",
+        "main"
+      ],
+      "sha256": "14d61ad23282afddb79a0870fde5881a028a771beb4d5ee86099f24ae28e772b",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/train_depth.py",
+      "lines": 105,
+      "top_level_objects": [
+        "collect",
+        "main"
+      ],
+      "sha256": "0f0c95b93f1c4f021cc13943774183df57818170bbf13db1878b94fd5d799e73",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/train_image_depth.py",
+      "lines": 99,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "52f4efcc144a510a1a4457c37d1b929077cc3374d89eea2fb3407aa2cbdee288",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/train_instance_depth.py",
+      "lines": 132,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "1e3f40d84123b02be0be3a13043b086f655488b86d098fe7c1774799dd1103b8",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/train_radar_prior_diffusion.py",
+      "lines": 152,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "5f94bfdb0fa2257c0ad9e1d5d5c13374cf1a577d0f6324ea8c8feb7cd728558d",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_test/visualize.py",
+      "lines": 175,
+      "top_level_objects": [
+        "load_points",
+        "choose_center",
+        "camera_projection",
+        "draw_bev",
+        "main"
+      ],
+      "sha256": "2f419468249bb34173f63e0ae806a258543e7a54931832aebb3ea9520cf6431e",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/audit_stage1.py",
+      "lines": 231,
+      "top_level_objects": [
+        "camera_values",
+        "lidar_pair",
+        "stat",
+        "pearson",
+        "grouped",
+        "voxel_audit",
+        "main"
+      ],
+      "sha256": "e0fbd9c43ab53561c85dd368f24819dfc5113c07b100ed540f37cf66f93ca595",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/evaluate_1d.py",
+      "lines": 232,
+      "top_level_objects": [
+        "grouped_four",
+        "sample_1d",
+        "plot_diagnostic",
+        "main"
+      ],
+      "sha256": "9ee849952fdd6a10c81ca64d969a09536e3b63c274cadb0a99efe0cc8080e5be",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/oned_model.py",
+      "lines": 66,
+      "top_level_objects": [
+        "DepthDenoiser",
+        "DepthSchedule"
+      ],
+      "sha256": "23b1ff4c15b787d2252bba49efccefe7246e3b4c6f2e0fdda7bfc795e12cef51",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/plot_current_results.py",
+      "lines": 142,
+      "top_level_objects": [
+        "ap_series",
+        "predictions",
+        "box_corners",
+        "draw_image_box",
+        "draw_bev_box"
+      ],
+      "sha256": "08703765734db768d1b8cb9f7f689c3c8aaa2bf3439d4ae9563967afeddd0bd6",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/summarize.py",
+      "lines": 219,
+      "top_level_objects": [
+        "read_rows",
+        "stats",
+        "group",
+        "pearson",
+        "plot_summary",
+        "main"
+      ],
+      "sha256": "863b74387f269201600231c0315757f2d20013db926c47f298e3161b8216d93c",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_debug01/train_1d.py",
+      "lines": 119,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "ec9e0761cdb716e2162e72bd7fb999f79a30d9377eb0c23fec64e8b1a3ccf7a4",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_online/geometry.py",
+      "lines": 147,
+      "top_level_objects": [
+        "camera_rays",
+        "ray_shift_bounds",
+        "lidar_depth_targets",
+        "normalized_match_weights",
+        "project_doppler_context",
+        "select_image_supported_rays"
+      ],
+      "sha256": "d60f1506386e538d78366a87cce339e8979309a8d343da660a42c55d5f97c02a",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_online/prepare_masks.py",
+      "lines": 182,
+      "top_level_objects": [
+        "dataset_frames",
+        "maps_from_instances",
+        "save_maps",
+        "compatible",
+        "main"
+      ],
+      "sha256": "157ae1e2c38220bd7d52efdcaca27306c00afa321323f013105d42f30b20e481",
+      "parse_error": null
+    },
+    {
+      "path": "diffusion_online/smoke_gpu.py",
+      "lines": 54,
+      "top_level_objects": [
+        "main"
+      ],
+      "sha256": "78a2540ddb8a4545a999e7e47ad5916807de05d1c58a1af8a54e70f458643fd5",
+      "parse_error": null
+    },
+    {
+      "path": "tools/_init_path.py",
+      "lines": 2,
+      "top_level_objects": [],
+      "sha256": "8e9d72fac390bdccb67e5fbf38ff834a59784ec6fd109768db8cfc79ba54f16a",
+      "parse_error": null
+    },
+    {
+      "path": "tools/demo.py",
+      "lines": 112,
+      "top_level_objects": [
+        "DemoDataset",
+        "parse_config",
+        "main"
+      ],
+      "sha256": "f75942984a03ae605862bfd29d0e664a9e9676624cf9cb17256ea4219815dcfe",
+      "parse_error": null
+    },
+    {
+      "path": "tools/eval_utils/eval_utils.py",
+      "lines": 433,
+      "top_level_objects": [
+        "TTA",
+        "statistics_info",
+        "eval_one_epoch_tta",
+        "eval_one_epoch"
+      ],
+      "sha256": "25c259eb1bd0116a6b56b458af41853128fe10cd5c73c4bfc889c72a6e1c40e4",
+      "parse_error": null
+    },
+    {
+      "path": "tools/process_tools/create_integrated_database.py",
+      "lines": 86,
+      "top_level_objects": [
+        "create_integrated_db_with_infos",
+        "verify"
+      ],
+      "sha256": "bc37e6a6c6314fab051fd7a63491ba1c4687515ff2153d346b67e45ecffbf14a",
+      "parse_error": null
+    },
+    {
+      "path": "tools/research/audit_data.py",
+      "lines": 86,
+      "top_level_objects": [
+        "inspect",
+        "main"
+      ],
+      "sha256": "bd9cf3011f3396d0697668e056c46ae34b80c2672a60b9dcd4f027f3b15eac8d",
+      "parse_error": null
+    },
+    {
+      "path": "tools/research/migrate_weights.py",
+      "lines": 120,
+      "top_level_objects": [
+        "weight_paths",
+        "destination",
+        "sha256",
+        "copy_verified",
+        "link_verified",
+        "main"
+      ],
+      "sha256": "7e8455eef502525906f1da84883e76f1a0c8df58f38b24762ea3abe6c03a0929",
+      "parse_error": null
+    },
+    {
+      "path": "tools/research/prepare_ckpt_dir.py",
+      "lines": 66,
+      "top_level_objects": [
+        "prepare",
+        "main"
+      ],
+      "sha256": "8382b3a154f022d8d5c4e72daf9fefc8ac7ec8a8bafd7d70522246778a71dc3a",
+      "parse_error": null
+    },
+    {
+      "path": "tools/test.py",
+      "lines": 238,
+      "top_level_objects": [
+        "add_scalar_dict",
+        "parse_config",
+        "eval_single_ckpt",
+        "get_no_evaluated_ckpt",
+        "repeat_eval_ckpt",
+        "main"
+      ],
+      "sha256": "7dc9ab4da1589ac91d54db1eb683eb047bd8e02ac67430d01b8641c9ea85cfe2",
+      "parse_error": null
+    },
+    {
+      "path": "tools/test_tta.py",
+      "lines": 210,
+      "top_level_objects": [
+        "parse_config",
+        "eval_single_ckpt",
+        "get_no_evaluated_ckpt",
+        "repeat_eval_ckpt",
+        "main"
+      ],
+      "sha256": "3d81609540d0f77f54eacdcba0d80c1346aaf520cb5338ad6aa1ad8092cff0f5",
+      "parse_error": null
+    },
+    {
+      "path": "tools/train.py",
+      "lines": 241,
+      "top_level_objects": [
+        "parse_config",
+        "main"
+      ],
+      "sha256": "e605b8f341b7e30d80bbb09df88376aa2bd00d5c8c5dfbdbb72e766f5cb20c33",
+      "parse_error": null
+    },
+    {
+      "path": "tools/train_utils/optimization/__init__.py",
+      "lines": 74,
+      "top_level_objects": [
+        "build_optimizer",
+        "build_scheduler"
+      ],
+      "sha256": "da9667636f68fcb155fa425116fa956af0ae20aa9afa92e442ffe60988e76864",
+      "parse_error": null
+    },
+    {
+      "path": "tools/train_utils/optimization/fastai_optim.py",
+      "lines": 264,
+      "top_level_objects": [
+        "split_bn_bias",
+        "get_master",
+        "model_g2master_g",
+        "master2model",
+        "listify",
+        "trainable_params",
+        "is_tuple",
+        "OptimWrapper",
+        "FastAIMixedOptim"
+      ],
+      "sha256": "8e20f0ad0a9ca1059890bdce48966697ee8a3127aadacf7730a4ade70f6f7896",
+      "parse_error": null
+    },
+    {
+      "path": "tools/train_utils/optimization/learning_schedules_fastai.py",
+      "lines": 162,
+      "top_level_objects": [
+        "LRSchedulerStep",
+        "annealing_cos",
+        "OneCycle",
+        "CosineWarmupLR",
+        "linear_warmup",
+        "CosineAnnealing",
+        "FakeOptim"
+      ],
+      "sha256": "2e36173d80ee9f190a783c35b9c76f93d9913a8afe9a3611558e8e4598b38ce2",
+      "parse_error": null
+    },
+    {
+      "path": "tools/train_utils/train_utils.py",
+      "lines": 356,
+      "top_level_objects": [
+        "_trainable_grad_summary",
+        "train_one_epoch",
+        "train_model",
+        "model_state_to_cpu",
+        "checkpoint_state",
+        "save_checkpoint",
+        "disable_augmentation_hook"
+      ],
+      "sha256": "1cd0c8d9ad6630197993a841c568681dedbf1f9cabe39e286aa199ab4cd0c12c",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_tj4d.py",
+      "lines": 57,
+      "top_level_objects": [
+        "get_image",
+        "get_lidar",
+        "get_calib"
+      ],
+      "sha256": "7bc4df2e9f36cb728bbfdd0f771314b0256b1d13801c032e3347fdbf318ce6b4",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_tools/visual_result_tj4d_baseline.py",
+      "lines": 285,
+      "top_level_objects": [
+        "get_image",
+        "get_lidar",
+        "get_calib",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "lidar2img",
+        "face",
+        "plot_boxes",
+        "plot_gt_3d"
+      ],
+      "sha256": "3bfc7305c6e0dfaf76dca1521c369338f9ae8de19b520c2e00fc6b4ab5d27751",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_tools/visual_result_tj4d_graps.py",
+      "lines": 331,
+      "top_level_objects": [
+        "get_image",
+        "get_lidar",
+        "get_calib",
+        "get_virtual_point",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "lidar2img",
+        "face",
+        "plot_boxes",
+        "plot_gt_3d"
+      ],
+      "sha256": "2d344d96cc1e769e9f44af19031b02fe9cbefc64e3cab8ff54c1a4c9a66763ab",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_tools/visual_result_vod_baseline.py",
+      "lines": 286,
+      "top_level_objects": [
+        "get_image",
+        "get_lidar",
+        "get_calib",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "lidar2img",
+        "face",
+        "plot_boxes",
+        "plot_gt_3d"
+      ],
+      "sha256": "2c4f3d76a006efe175fb2442470f6241e9d21341bf7b80db5df5291551b0a1d0",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_tools/visual_result_vod_graps.py",
+      "lines": 326,
+      "top_level_objects": [
+        "get_image",
+        "get_lidar",
+        "get_calib",
+        "get_virtual_point",
+        "box2corner_3d",
+        "plot_gt_bev",
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "lidar2img",
+        "face",
+        "plot_boxes",
+        "plot_gt_3d"
+      ],
+      "sha256": "26b9e613ba13fb4c594597057946b8cf3869475fc1fae6b19f82693ee1db90dd",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_utils/open3d_vis_utils.py",
+      "lines": 116,
+      "top_level_objects": [
+        "get_coor_colors",
+        "draw_scenes",
+        "translate_boxes_to_open3d_instance",
+        "draw_box"
+      ],
+      "sha256": "b2263d40b700b2e50df268ffbfe34c88b517e36889a4382882a3f9aaa1d8de4f",
+      "parse_error": null
+    },
+    {
+      "path": "tools/visual_utils/visualize_utils.py",
+      "lines": 215,
+      "top_level_objects": [
+        "check_numpy_to_torch",
+        "rotate_points_along_z",
+        "boxes_to_corners_3d",
+        "visualize_pts",
+        "draw_sphere_pts",
+        "draw_grid",
+        "draw_multi_grid_range",
+        "draw_scenes",
+        "draw_corners3d"
+      ],
+      "sha256": "2d99e53e0c19dd81e407197a247c9fa343553d53d521f385ae71c0661befa055",
+      "parse_error": null
+    },
+    {
+      "path": "tests/test_amp_scaler_lifecycle.py",
+      "lines": 176,
+      "top_level_objects": [
+        "checkpoint_loader",
+        "CheckpointModel",
+        "TrackingScaler",
+        "ScalerLifecycleTests"
+      ],
+      "sha256": "3b75be0ab3a2d8818214d86d58ab5cda6ede31d5bdd32aff3741ea14ddd0b828",
+      "parse_error": null
+    },
+    {
+      "path": "tests/test_online_lidar_geometry.py",
+      "lines": 270,
+      "top_level_objects": [
+        "load_module",
+        "generator_config",
+        "synthetic_batch",
+        "fusion_model",
+        "GeometryTests",
+        "OnlineTests"
+      ],
+      "sha256": "45369f1ca27ac7666e5d0ecd1600a7da7d7443d8bb61fd0bf71e5013ab502ef6",
+      "parse_error": null
+    }
+  ],
+  "runs": [
+    {
+      "name": "HGSFusion / RHGM",
+      "log": "output/cfgs/hgsfusion/hgsfusion_vod/vod_hgsfusion_4gpu/train_20261002-220140.log",
+      "sha256": "c01e2aa3947fb9c3831c7e14a6c9c4ed471e01a71e3344a96b35ae1d294ee5f3",
+      "total_batch": [
+        "5"
+      ],
+      "epoch25": {
+        "epoch": 25,
+        "car": 50.70768914658467,
+        "pedestrian": 52.81198344198299,
+        "cyclist": 68.72754755169127,
+        "eaa_map": 57.41574004675298,
+        "roi_map": 76.41335498965991
+      },
+      "best_eaa": {
+        "epoch": 25,
+        "car": 50.70768914658467,
+        "pedestrian": 52.81198344198299,
+        "cyclist": 68.72754755169127,
+        "eaa_map": 57.41574004675298,
+        "roi_map": 76.41335498965991
+      },
+      "all_epochs": [
+        {
+          "epoch": 15,
+          "car": 46.923708508026614,
+          "pedestrian": 46.468199246036576,
+          "cyclist": 68.44909620738308,
+          "eaa_map": 53.947001320482094,
+          "roi_map": 72.53677003347788
+        },
+        {
+          "epoch": 16,
+          "car": 47.527435853940844,
+          "pedestrian": 50.429723426864705,
+          "cyclist": 67.78727482333943,
+          "eaa_map": 55.248144701381655,
+          "roi_map": 72.47128729268177
+        },
+        {
+          "epoch": 17,
+          "car": 49.060057905954295,
+          "pedestrian": 51.953199336282005,
+          "cyclist": 67.89471771421356,
+          "eaa_map": 56.30265831881662,
+          "roi_map": 75.25036591713003
+        },
+        {
+          "epoch": 18,
+          "car": 49.434199590446305,
+          "pedestrian": 52.70294360233506,
+          "cyclist": 69.0602735463237,
+          "eaa_map": 57.06580557970168,
+          "roi_map": 75.07151969379062
+        },
+        {
+          "epoch": 19,
+          "car": 50.04277271116767,
+          "pedestrian": 52.958376460117876,
+          "cyclist": 68.02013903530099,
+          "eaa_map": 57.007096068862175,
+          "roi_map": 75.40461989346971
+        },
+        {
+          "epoch": 20,
+          "car": 47.338074725928095,
+          "pedestrian": 52.35871098690071,
+          "cyclist": 67.51901867871781,
+          "eaa_map": 55.73860146384887,
+          "roi_map": 72.95905833145173
+        },
+        {
+          "epoch": 21,
+          "car": 49.18207270448775,
+          "pedestrian": 53.27648233794486,
+          "cyclist": 68.56681525853082,
+          "eaa_map": 57.00845676698781,
+          "roi_map": 75.37311633365483
+        },
+        {
+          "epoch": 22,
+          "car": 49.01587142849971,
+          "pedestrian": 52.323347620877534,
+          "cyclist": 68.47654846048556,
+          "eaa_map": 56.605255836620934,
+          "roi_map": 75.3566707479889
+        },
+        {
+          "epoch": 23,
+          "car": 50.05786629000647,
+          "pedestrian": 52.6182556350683,
+          "cyclist": 68.7836159640322,
+          "eaa_map": 57.15324596303566,
+          "roi_map": 76.08296342485941
+        },
+        {
+          "epoch": 24,
+          "car": 50.41287649394689,
+          "pedestrian": 52.90250722824733,
+          "cyclist": 68.65002057859283,
+          "eaa_map": 57.32180143359568,
+          "roi_map": 76.58043421452292
+        },
+        {
+          "epoch": 25,
+          "car": 50.70768914658467,
+          "pedestrian": 52.81198344198299,
+          "cyclist": 68.72754755169127,
+          "eaa_map": 57.41574004675298,
+          "roi_map": 76.41335498965991
+        }
+      ]
+    },
+    {
+      "name": "Online diffusion + DSM/SE",
+      "log": "output/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_full/online_diffusion_swinL_full_syncbn_4gpu/train_20261011-172922.log",
+      "sha256": "bf1d39f52882ae7af02e7f83b373e7ae67cdb181a5a92dc64935eacb2c77084f",
+      "total_batch": [
+        "4"
+      ],
+      "epoch25": {
+        "epoch": 25,
+        "car": 49.10575018379401,
+        "pedestrian": 53.876430239508466,
+        "cyclist": 69.53652125580649,
+        "eaa_map": 57.506233893036324,
+        "roi_map": 75.82266454789676
+      },
+      "best_eaa": {
+        "epoch": 23,
+        "car": 48.858256333700105,
+        "pedestrian": 54.184270201183985,
+        "cyclist": 69.58249032349447,
+        "eaa_map": 57.541672286126186,
+        "roi_map": 77.24151723998456
+      },
+      "all_epochs": [
+        {
+          "epoch": 15,
+          "car": 45.189210107641934,
+          "pedestrian": 54.36927470835919,
+          "cyclist": 69.50698987995028,
+          "eaa_map": 56.35515823198381,
+          "roi_map": 75.91314992272275
+        },
+        {
+          "epoch": 16,
+          "car": 47.18303459393513,
+          "pedestrian": 52.99926075851247,
+          "cyclist": 69.02513356721886,
+          "eaa_map": 56.402476306555485,
+          "roi_map": 73.53823996144796
+        },
+        {
+          "epoch": 17,
+          "car": 48.37177097044027,
+          "pedestrian": 51.54649330850536,
+          "cyclist": 67.43599598351365,
+          "eaa_map": 55.784753420819754,
+          "roi_map": 75.90165316458378
+        },
+        {
+          "epoch": 18,
+          "car": 47.799868076978846,
+          "pedestrian": 52.45261745314204,
+          "cyclist": 67.25556010830319,
+          "eaa_map": 55.836015212808014,
+          "roi_map": 76.44532890916226
+        },
+        {
+          "epoch": 19,
+          "car": 47.80067645501494,
+          "pedestrian": 52.8599497704214,
+          "cyclist": 69.54953809326682,
+          "eaa_map": 56.736721439567724,
+          "roi_map": 75.57819498930421
+        },
+        {
+          "epoch": 20,
+          "car": 48.69783954425248,
+          "pedestrian": 54.08199155347162,
+          "cyclist": 69.22572188730373,
+          "eaa_map": 57.33518432834261,
+          "roi_map": 76.20236065106853
+        },
+        {
+          "epoch": 21,
+          "car": 49.29987582387105,
+          "pedestrian": 53.99888067980275,
+          "cyclist": 69.19193678029183,
+          "eaa_map": 57.49689776132188,
+          "roi_map": 76.99782103152758
+        },
+        {
+          "epoch": 22,
+          "car": 48.33065614052072,
+          "pedestrian": 54.284568938711985,
+          "cyclist": 69.70411936926638,
+          "eaa_map": 57.439781482833034,
+          "roi_map": 77.05569801599074
+        },
+        {
+          "epoch": 23,
+          "car": 48.858256333700105,
+          "pedestrian": 54.184270201183985,
+          "cyclist": 69.58249032349447,
+          "eaa_map": 57.541672286126186,
+          "roi_map": 77.24151723998456
+        },
+        {
+          "epoch": 24,
+          "car": 48.65694239134433,
+          "pedestrian": 53.98646758474024,
+          "cyclist": 69.25568727582392,
+          "eaa_map": 57.29969908396949,
+          "roi_map": 75.71261242315431
+        },
+        {
+          "epoch": 25,
+          "car": 49.10575018379401,
+          "pedestrian": 53.876430239508466,
+          "cyclist": 69.53652125580649,
+          "eaa_map": 57.506233893036324,
+          "roi_map": 75.82266454789676
+        }
+      ]
+    },
+    {
+      "name": "Online diffusion + local attention",
+      "log": "output/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_full_local_attention/online_diffusion_local_attention_swinL_fixed/train_20261013-152619.log",
+      "sha256": "9a960e4fa06826956732f142d204e2209cf84abe8ba7734794b0c0c577cd24b3",
+      "total_batch": [
+        "4"
+      ],
+      "epoch25": {
+        "epoch": 25,
+        "car": 48.701369941092395,
+        "pedestrian": 46.83867665947653,
+        "cyclist": 68.15433121708648,
+        "eaa_map": 54.56479260588514,
+        "roi_map": 74.34773177519612
+      },
+      "best_eaa": {
+        "epoch": 24,
+        "car": 48.96398127915205,
+        "pedestrian": 46.882124497552304,
+        "cyclist": 68.40728277942883,
+        "eaa_map": 54.75112951871106,
+        "roi_map": 74.33313586950108
+      },
+      "all_epochs": [
+        {
+          "epoch": 15,
+          "car": 44.59268412492726,
+          "pedestrian": 44.901660205283335,
+          "cyclist": 68.10301614713646,
+          "eaa_map": 52.532453492449015,
+          "roi_map": 73.36425729908204
+        },
+        {
+          "epoch": 16,
+          "car": 45.97563270180239,
+          "pedestrian": 46.28227701006962,
+          "cyclist": 68.03033304054819,
+          "eaa_map": 53.42941425080673,
+          "roi_map": 71.31080130350449
+        },
+        {
+          "epoch": 17,
+          "car": 46.120473141933786,
+          "pedestrian": 47.21176845308895,
+          "cyclist": 68.12503243198098,
+          "eaa_map": 53.81909134233458,
+          "roi_map": 72.9890645063773
+        },
+        {
+          "epoch": 18,
+          "car": 45.16081445092327,
+          "pedestrian": 45.60624888288457,
+          "cyclist": 66.92668897521163,
+          "eaa_map": 52.564584103006496,
+          "roi_map": 74.0163361365753
+        },
+        {
+          "epoch": 19,
+          "car": 47.70846403321831,
+          "pedestrian": 47.2514742484785,
+          "cyclist": 67.48423848006166,
+          "eaa_map": 54.14805892058616,
+          "roi_map": 74.12836557168471
+        },
+        {
+          "epoch": 20,
+          "car": 48.38713197156569,
+          "pedestrian": 46.41159220374412,
+          "cyclist": 68.13382536101828,
+          "eaa_map": 54.310849845442704,
+          "roi_map": 73.72933728035737
+        },
+        {
+          "epoch": 21,
+          "car": 48.44718976171223,
+          "pedestrian": 47.00472416927921,
+          "cyclist": 67.55107687653324,
+          "eaa_map": 54.33433026917489,
+          "roi_map": 74.22459764743842
+        },
+        {
+          "epoch": 22,
+          "car": 48.88113028206131,
+          "pedestrian": 46.09189142616566,
+          "cyclist": 68.23687512520785,
+          "eaa_map": 54.40329894447827,
+          "roi_map": 73.92585633135765
+        },
+        {
+          "epoch": 23,
+          "car": 48.93256743043629,
+          "pedestrian": 46.611789937207725,
+          "cyclist": 67.80207532774472,
+          "eaa_map": 54.44881089846291,
+          "roi_map": 74.11102386346182
+        },
+        {
+          "epoch": 24,
+          "car": 48.96398127915205,
+          "pedestrian": 46.882124497552304,
+          "cyclist": 68.40728277942883,
+          "eaa_map": 54.75112951871106,
+          "roi_map": 74.33313586950108
+        },
+        {
+          "epoch": 25,
+          "car": 48.701369941092395,
+          "pedestrian": 46.83867665947653,
+          "cyclist": 68.15433121708648,
+          "eaa_map": 54.56479260588514,
+          "roi_map": 74.34773177519612
+        }
+      ]
+    },
+    {
+      "name": "Online diffusion + source fusion (legacy)",
+      "log": "output/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_source_fusion/source_fusion_swinL_full/train_20261014-172421.log",
+      "sha256": "52443de181e8d9d2bc3d4c7b600c88672e2a9e07c350b35b24b71c8b660138dc",
+      "total_batch": [
+        "4"
+      ],
+      "epoch25": {
+        "epoch": 25,
+        "car": 47.380542245688936,
+        "pedestrian": 54.13312398661052,
+        "cyclist": 69.35123523174002,
+        "eaa_map": 56.95496715467982,
+        "roi_map": 75.30525330874919
+      },
+      "best_eaa": {
+        "epoch": 19,
+        "car": 46.71316201336049,
+        "pedestrian": 53.29414884909115,
+        "cyclist": 74.05221147220016,
+        "eaa_map": 58.019840778217265,
+        "roi_map": 75.71776917373536
+      },
+      "all_epochs": [
+        {
+          "epoch": 15,
+          "car": 46.179422950784,
+          "pedestrian": 52.888298908593434,
+          "cyclist": 73.36574331986144,
+          "eaa_map": 57.47782172641295,
+          "roi_map": 75.68935317450742
+        },
+        {
+          "epoch": 16,
+          "car": 45.92033216034578,
+          "pedestrian": 51.89749974322581,
+          "cyclist": 69.15569023912614,
+          "eaa_map": 55.65784071423258,
+          "roi_map": 75.81663645387549
+        },
+        {
+          "epoch": 17,
+          "car": 48.52263660366448,
+          "pedestrian": 52.14799022952422,
+          "cyclist": 68.82354713347439,
+          "eaa_map": 56.498057988887695,
+          "roi_map": 75.31116726753739
+        },
+        {
+          "epoch": 18,
+          "car": 45.44853568548138,
+          "pedestrian": 52.65429642316776,
+          "cyclist": 72.04003979370651,
+          "eaa_map": 56.71429063411855,
+          "roi_map": 74.47643730344407
+        },
+        {
+          "epoch": 19,
+          "car": 46.71316201336049,
+          "pedestrian": 53.29414884909115,
+          "cyclist": 74.05221147220016,
+          "eaa_map": 58.019840778217265,
+          "roi_map": 75.71776917373536
+        },
+        {
+          "epoch": 20,
+          "car": 47.59892825283924,
+          "pedestrian": 53.584922807366766,
+          "cyclist": 69.36299531717128,
+          "eaa_map": 56.84894879245909,
+          "roi_map": 75.8709902308247
+        },
+        {
+          "epoch": 21,
+          "car": 47.56246376343981,
+          "pedestrian": 53.93803849494977,
+          "cyclist": 68.901410286035,
+          "eaa_map": 56.800637514808194,
+          "roi_map": 74.74870345981844
+        },
+        {
+          "epoch": 22,
+          "car": 47.71686917497322,
+          "pedestrian": 54.21757374041406,
+          "cyclist": 69.62901465756973,
+          "eaa_map": 57.18781919098567,
+          "roi_map": 75.30927421987882
+        },
+        {
+          "epoch": 23,
+          "car": 47.37553775144194,
+          "pedestrian": 54.15354729274863,
+          "cyclist": 69.30683691197015,
+          "eaa_map": 56.94530731872024,
+          "roi_map": 75.17909812610837
+        },
+        {
+          "epoch": 24,
+          "car": 46.56237388336649,
+          "pedestrian": 54.15790630697587,
+          "cyclist": 69.13728338848375,
+          "eaa_map": 56.6191878596087,
+          "roi_map": 75.06753601280835
+        },
+        {
+          "epoch": 25,
+          "car": 47.380542245688936,
+          "pedestrian": 54.13312398661052,
+          "cyclist": 69.35123523174002,
+          "eaa_map": 56.95496715467982,
+          "roi_map": 75.30525330874919
+        }
+      ]
+    }
+  ],
+  "diagnostics": {
+    "frames": [
+      "02466",
+      "03860",
+      "07496",
+      "08901"
+    ],
+    "all_holdout": true,
+    "matched_candidate_count": 5653,
+    "pooled_mae_m": {
+      "prior": 9.06927470982057,
+      "base": 8.486739835870287,
+      "base_random": 8.517695371652783,
+      "diffusion_1d": 8.559146575579783,
+      "diffusion_3d": 8.57089749591554
+    },
+    "pixel_drift": {
+      "diffusion_3d_matched": {
+        "count": 5653,
+        "mean": 94.38941289745361,
+        "median": 54.05563293472305,
+        "p90": 228.20072001824525
+      },
+      "diffusion_1d_max_all_candidates": 8.898060285597245e-05
+    }
+  },
+  "checks": {
+    "command": "OMP_NUM_THREADS=2 /home/zhangyan/.conda/envs/hgsfusion/bin/python -m unittest discover -s tests -p test_online_lidar_geometry.py -v",
+    "tests": 10,
+    "status": "passed",
+    "scope": "CPU geometry and isolated generator/fusion only; no complete CUDA detector, new training or full evaluation."
+  }
+}

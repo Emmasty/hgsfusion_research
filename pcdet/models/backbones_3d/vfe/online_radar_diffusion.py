@@ -1,7 +1,8 @@
 """Online radar-anchored diffusion for the VoD fusion detector.
 
-The frozen pilot encoder supplies conditions and proxy residuals. The denoiser
-is trainable. LiDAR is read only from training depth maps; it is absent at eval.
+The pilot encoder supplies conditions and can adapt to directly supervised
+LiDAR residuals. Legacy proxy targets retain their frozen teacher for ablations.
+LiDAR is read only from training depth maps and never from inference inputs.
 """
 
 import torch
@@ -10,6 +11,11 @@ from torch.nn import functional as F
 
 from diffusion_test.radar_prior_model import BaseDepthModel
 from diffusion_debug01.oned_model import DepthDenoiser, DepthSchedule, SCALE_M
+from diffusion_online.geometry import (
+    camera_rays, ray_shift_bounds, lidar_depth_targets, normalized_match_weights,
+    project_doppler_context, select_image_supported_rays,
+)
+from diffusion_online.lidar_teacher import local_depth_teacher, cap_support_mass
 
 
 class OnlineRadarDiffusion(nn.Module):
@@ -20,7 +26,8 @@ class OnlineRadarDiffusion(nn.Module):
             raise ValueError('ONLINE_DIFFUSION.CHECKPOINT must be the 1D pilot checkpoint')
         self.base = BaseDepthModel()
         self.base.load_state_dict(checkpoint['base_state'])
-        self.base.requires_grad_(False)
+        self.train_condition_encoder = bool(config.get('TRAIN_CONDITION_ENCODER', False))
+        self.base.requires_grad_(self.train_condition_encoder)
         self.denoiser = DepthDenoiser()
         self.denoiser.load_state_dict(checkpoint['denoiser'])
         self.schedule = DepthSchedule()
@@ -32,8 +39,54 @@ class OnlineRadarDiffusion(nn.Module):
         self.max_residual_m = float(config.get('MAX_RESIDUAL_M', 3.0))
         self.pixel_radius = int(config.get('LIDAR_PIXEL_RADIUS', 2))
         self.depth_weight = float(config.get('DEPTH_WEIGHT', 0.1))
+        self.depth_loss_beta = float(config.get('DEPTH_LOSS_BETA', 1.0))
+        self.export_quality_targets = bool(config.get('EXPORT_QUALITY_TARGETS', False))
         self.noise_weight = float(config.get('NOISE_WEIGHT', 0.1))
         self.image_dropout = float(config.get('IMAGE_DROPOUT', 0.15))
+        self.x0_target = config.get('X0_TARGET', 'proxy')
+        self.ray_constraints = bool(config.get('RAY_CONSTRAINTS', False))
+        self.range_tolerance = float(config.get('RADAR_RANGE_TOLERANCE_M', 2.0))
+        self.max_depth_spread = float(config.get('LIDAR_MAX_DEPTH_SPREAD_M', 2.0))
+        self.proposal_factor = int(config.get('RAY_PROPOSAL_FACTOR', 1))
+        self.ray_image_weight = float(config.get('RAY_IMAGE_WEIGHT', 0.25))
+        self.attribute_mode = config.get('VIRTUAL_ATTRIBUTE_MODE', 'inherit')
+        self.doppler_max_angle = float(config.get('DOPPLER_MAX_ANGLE_DEG', 10.0))
+        self.doppler_prior_confidence = float(config.get('DOPPLER_PRIOR_CONFIDENCE', 0.25))
+        self.weak_teacher = config.get('WEAK_TEACHER', 'none')
+        self.weak_weight = float(config.get('WEAK_WEIGHT', 0.25))
+        self.weak_warmup = int(config.get('WEAK_WARMUP_STEPS', 100))
+        self.isolate_pilot_rng = bool(config.get('PILOT_RNG_ISOLATION', False))
+        self.pilot_seed = int(config.get('PILOT_SEED', 20261018))
+        self.supervision_step = 0
+        # Diagnostics are opt-in, detached and never condition the network.
+        self.collect_pilot_diagnostics = False
+        self.pilot_disable_image_condition = False
+        self.pilot_frames = []
+        if self.weak_teacher not in ('none', 'reachable6', 'gaussian'):
+            raise ValueError('WEAK_TEACHER must be none, reachable6 or gaussian')
+        if self.weak_weight < 0 or self.weak_warmup < 0:
+            raise ValueError('Weak supervision weight/warmup must be nonnegative')
+        if self.depth_loss_beta <= 0:
+            raise ValueError('DEPTH_LOSS_BETA must be positive (camera-Z meters)')
+        if self.export_quality_targets and self.x0_target != 'lidar_depth_residual':
+            raise ValueError('Quality targets require lidar_depth_residual supervision')
+        if self.weak_teacher != 'none' and self.x0_target != 'lidar_depth_residual':
+            raise ValueError('Weak LiDAR teachers require lidar_depth_residual')
+        if self.x0_target not in ('proxy', 'lidar_depth_residual'):
+            raise ValueError('X0_TARGET must be proxy or lidar_depth_residual')
+        if self.train_condition_encoder and self.x0_target != 'lidar_depth_residual':
+            raise ValueError('TRAIN_CONDITION_ENCODER requires X0_TARGET=lidar_depth_residual '
+                             'so the proxy teacher target stays fixed in legacy experiments')
+        if self.attribute_mode not in ('inherit', 'source_context'):
+            raise ValueError('VIRTUAL_ATTRIBUTE_MODE must be inherit or source_context')
+        if (min(self.samples_per_anchor, self.max_anchors, self.proposal_factor) < 1 or
+                min(self.max_residual_m, self.range_tolerance, self.max_depth_spread) <= 0 or
+                self.pixel_radius < 0 or min(self.steps_train, self.steps_eval) < 2 or
+                max(self.steps_train, self.steps_eval) > len(self.schedule.alpha_bar)):
+            raise ValueError('Invalid online diffusion budget, bounds, matching radius or steps')
+        if not (0 <= self.ray_image_weight <= 1 and 0 <= self.doppler_prior_confidence <= 1
+                and 0 < self.doppler_max_angle <= 90):
+            raise ValueError('Invalid ray image weight or Doppler approximation bounds')
         self.register_buffer('point_range', torch.tensor(point_cloud_range, dtype=torch.float32))
         self.register_buffer('raw_scale', torch.tensor([50, 25, 3, 20, 10, 10, 4], dtype=torch.float32))
         self.loss = None
@@ -41,8 +94,63 @@ class OnlineRadarDiffusion(nn.Module):
 
     def train(self, mode=True):
         super().train(mode)
-        self.base.eval()
+        if not self.train_condition_encoder:
+            self.base.eval()
         return self
+
+    def _pilot_rng(self, batch_dict, batch_index, stream, device):
+        if not (self.training and self.isolate_pilot_rng):
+            return None
+        seed = batch_dict.get('pilot_rng_seed')
+        seed = int(seed[batch_index]) if seed is not None else self.pilot_seed + self.supervision_step
+        frame = int(batch_dict['frame_id'][batch_index])
+        return torch.Generator(device=device).manual_seed(
+            (seed * 1000003 + frame * 97 + stream * 1000000007) % (2 ** 63 - 1))
+
+    def _weak_losses(self, depth_map, uv, prior_depth, lower, upper, inside,
+                     direct, direct_ids, direct_weight, condition, shift, rng, generated_meta=None):
+        zero = shift.sum() * 0
+        if self.weak_teacher == 'none':
+            return zero
+        teacher = local_depth_teacher(depth_map, uv, prior_depth, lower, upper,
+                                      method=self.weak_teacher)
+        valid = teacher['valid'] & inside & ~direct
+        weight, stats = cap_support_mass(teacher['quality'], teacher['support_ids'],
+            teacher['support_weights'], valid, direct_ids[direct], direct_weight[direct])
+        count = int(valid.sum())
+        coefficient = self.weak_weight * (min(1., self.supervision_step / self.weak_warmup)
+                                         if self.weak_warmup else 1.)
+        if self.export_quality_targets and generated_meta is not None:
+            generated_meta.update({
+                'quality_weak_error': (prior_depth + shift - teacher['target']).abs()[inside].detach(),
+                'quality_weak_weight': weight[inside].detach(),
+                'quality_weak_valid': valid[inside].detach(),
+                'quality_weak_coefficient': coefficient,
+            })
+        noise_loss, depth_loss = zero, zero
+        if count:
+            x0 = (teacher['target'][valid] - prior_depth[valid]).detach() / SCALE_M
+            t = torch.randint(len(self.schedule.alpha_bar), x0.shape, device=x0.device, generator=rng)
+            noise = torch.randn(x0.shape, device=x0.device, generator=rng)
+            alpha = self.schedule.alpha_bar[t]
+            prediction = self.denoiser(alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
+                t.float() / (len(self.schedule.alpha_bar) - 1), condition[valid])
+            w = weight[valid]
+            # Divide by query count: low confidence must reduce total loss mass.
+            noise_loss = ((prediction - noise).square() * w).sum() / count
+            depth_loss = (F.smooth_l1_loss(prior_depth[valid] + shift[valid],
+                teacher['target'][valid], beta=self.depth_loss_beta, reduction='none') * w).sum() / count
+        weighted = coefficient * (self.noise_weight * noise_loss + self.depth_weight * depth_loss)
+        self._frame_metrics.update({
+            'diffusion_weak_matched': count,
+            'diffusion_supervised_union': int(direct.sum()) + count,
+            'diffusion_weak_coefficient': coefficient,
+            'diffusion_weak_noise_loss_raw': float(noise_loss.detach()),
+            'diffusion_weak_depth_loss_raw': float(depth_loss.detach()),
+            'diffusion_weak_aux_loss': float(weighted.detach()),
+            **{f'diffusion_weak_{key}': value for key, value in stats.items()},
+        })
+        return weighted
 
     @staticmethod
     def project(xyz, radar_to_cam, cam_to_img):
@@ -100,6 +208,7 @@ class OnlineRadarDiffusion(nn.Module):
         return x * SCALE_M
 
     def _one_frame(self, batch_dict, batch_index):
+        self._frame_metrics = {}
         points = batch_dict['points']
         real = points[(points[:, 0] == batch_index) & (points[:, -2] > 0.5)]
         if len(real) == 0:
@@ -114,8 +223,11 @@ class OnlineRadarDiffusion(nn.Module):
         xyz_all = xyz_all[usable]
         if len(radar) == 0:
             return None, None, (0, 0, 0), None, None
+        generator = self._pilot_rng(batch_dict, batch_index, 0, radar.device)
+        original_rng = self._pilot_rng(batch_dict, batch_index, 1, radar.device)
+        weak_rng = self._pilot_rng(batch_dict, batch_index, 2, radar.device)
         if self.training and len(radar) > self.max_anchors:
-            selected = torch.randperm(len(radar), device=radar.device)[:self.max_anchors]
+            selected = torch.randperm(len(radar), device=radar.device, generator=generator)[:self.max_anchors]
         elif not self.training and len(radar) > self.max_anchors:
             selected = torch.linspace(0, len(radar) - 1, self.max_anchors,
                                       device=radar.device).long()
@@ -123,11 +235,11 @@ class OnlineRadarDiffusion(nn.Module):
             selected = torch.arange(len(radar), device=radar.device)
         anchors = radar[selected]
         anchor_xyz = xyz_all[selected]
-        generator = None
         if not self.training:
             generator = torch.Generator(device=radar.device)
             generator.manual_seed(int(self.candidate_cfg['seed']) + int(batch_dict['frame_id'][batch_index]))
-        repeat = torch.arange(len(anchors), device=radar.device).repeat_interleave(self.samples_per_anchor)
+        repeat = torch.arange(len(anchors), device=radar.device).repeat_interleave(
+            self.samples_per_anchor * self.proposal_factor)
         source_xyz = anchor_xyz[repeat]
         radius = torch.linalg.vector_norm(source_xyz, dim=1)
         az = torch.atan2(source_xyz[:, 1], source_xyz[:, 0])
@@ -138,6 +250,8 @@ class OnlineRadarDiffusion(nn.Module):
                  self.candidate_cfg['sigma_el_deg'] * torch.pi / 180)
         dr, da, de = [torch.randn(count, device=radar.device, generator=generator) * value
                       for value in sigma]
+        if self.ray_constraints:
+            dr = dr.clamp(-0.95 * self.range_tolerance, 0.95 * self.range_tolerance)
         r = (radius + dr).clamp_min(0.1)
         az, el = az + da, el + de
         prior = torch.stack((r * el.cos() * az.cos(), r * el.cos() * az.sin(),
@@ -148,8 +262,33 @@ class OnlineRadarDiffusion(nn.Module):
         anchor_uv, anchor_depth = self.project(anchor_xyz, r2c, p2)
         image = batch_dict['images'][batch_index]
         height, width = image.shape[-2:]
-        in_image = ((uv[:, 0] >= 0) & (uv[:, 0] < width) &
-                    (uv[:, 1] >= 0) & (uv[:, 1] < height) & (prior_depth > 0.1))
+        frame_height, frame_width = batch_dict.get('image_shape',
+            image.new_tensor([[height, width]]).expand(batch_dict['batch_size'], -1))[batch_index]
+        frame_height, frame_width = int(frame_height), int(frame_width)
+        flipped = 'flip_x' in batch_dict and bool(batch_dict['flip_x'][batch_index].item())
+        if self.proposal_factor > 1:
+            scores = batch_dict['diffusion_mask_score_map'][batch_index]
+            classes = batch_dict['diffusion_mask_class_map'][batch_index]
+            px = uv.round().long()
+            px[:, 0] = px[:, 0].clamp(0, scores.shape[1] - 1)
+            px[:, 1] = px[:, 1].clamp(0, scores.shape[0] - 1)
+            anchor_px = anchor_uv.round().long()
+            anchor_px[:, 0] = anchor_px[:, 0].clamp(0, classes.shape[1] - 1)
+            anchor_px[:, 1] = anchor_px[:, 1].clamp(0, classes.shape[0] - 1)
+            sample_uv = uv.clone()
+            if flipped:
+                sample_uv[:, 0] = frame_width - 1 - sample_uv[:, 0]
+            supported_image = ((uv[:, 0] >= 0) & (uv[:, 0] < frame_width) &
+                               (uv[:, 1] >= 0) & (uv[:, 1] < frame_height) & (prior_depth > 0.1))
+            selected_rays = select_image_supported_rays(
+                prior, repeat, self.samples_per_anchor, self.proposal_factor,
+                sample_uv, image, scores[px[:, 1], px[:, 0]].float() / 255 * supported_image,
+                classes[px[:, 1], px[:, 0]], classes[anchor_px[:, 1], anchor_px[:, 0]],
+                self.ray_image_weight)
+            prior, uv, prior_depth, repeat, source_xyz = [value[selected_rays] for value in
+                (prior, uv, prior_depth, repeat, source_xyz)]
+        in_image = ((uv[:, 0] >= 0) & (uv[:, 0] < frame_width) &
+                    (uv[:, 1] >= 0) & (uv[:, 1] < frame_height) & (prior_depth > 0.1))
         if not in_image.any():
             return None, None, (0, 0, 0), None, None
         prior, uv, prior_depth, repeat = prior[in_image], uv[in_image], prior_depth[in_image], repeat[in_image]
@@ -163,8 +302,8 @@ class OnlineRadarDiffusion(nn.Module):
         mask_class = mask_class_map[px[:, 1], px[:, 0]].long()
         # The dataset flips the image in tandem with the x-axis world flip.
         image_uv = uv.clone()
-        if 'flip_x' in batch_dict and bool(batch_dict['flip_x'][batch_index].item()):
-            image_uv[:, 0] = width - 1 - image_uv[:, 0]
+        if flipped:
+            image_uv[:, 0] = frame_width - 1 - image_uv[:, 0]
         patches = self.image_patches(image, image_uv, self.candidate_cfg['patch_size'], width, height)
         saturated = ((patches >= 250).all(dim=1) | (patches <= 5).all(dim=1))
         quality = 1 - saturated.float().mean(dim=(1, 2))
@@ -184,20 +323,51 @@ class OnlineRadarDiffusion(nn.Module):
             mask_score[:, None], quality[:, None]), dim=1)
         if features.shape[1] != 23:
             raise RuntimeError(f'expected 23 pilot features, got {features.shape[1]}')
-        drop_image = self.training and torch.rand(()) < self.image_dropout
-        with torch.no_grad():
+        image_rng = self._pilot_rng(batch_dict, batch_index, 3, 'cpu')
+        drop_image = (self.training and torch.rand((), generator=image_rng) < self.image_dropout)
+        drop_image = bool(drop_image) or self.pilot_disable_image_condition
+        # Respect an outer no_grad() during inference. In LiDAR mode both the
+        # encoded features and the depth-head reference can learn through the
+        # denoiser; the reference is a condition only, never the LiDAR x0 target.
+        with torch.set_grad_enabled(torch.is_grad_enabled() and self.train_condition_encoder):
             condition, _, proxy_shift = self.base(features, patches, prior_depth,
                                                    drop_image=bool(drop_image))
         condition = torch.cat((condition, (proxy_shift / 5)[:, None]), dim=1)
         raw_shift = self._sample(condition, self.steps_train if self.training else self.steps_eval,
                                  generator)
-        camera_origin = torch.linalg.inv(r2c)[:3, 3]
-        ray = (prior - camera_origin) / prior_depth[:, None]
+        if self.ray_constraints:
+            camera_origin, ray = camera_rays(uv, r2c, p2)
+        else:
+            camera_origin = torch.linalg.inv(r2c)[:3, 3]
+            ray = (prior - camera_origin) / prior_depth[:, None]
         cap_depth = self.max_residual_m / torch.linalg.vector_norm(ray, dim=1)
-        shift = cap_depth * torch.tanh(raw_shift / cap_depth)
+        lower, upper = -cap_depth, cap_depth
+        ray_valid = torch.ones_like(prior_depth, dtype=torch.bool)
+        if self.ray_constraints:
+            lower, upper, ray_valid = ray_shift_bounds(
+                camera_origin, ray, prior_depth, source_xyz.norm(dim=1),
+                self.max_residual_m, self.range_tolerance)
+        if self.x0_target == 'lidar_depth_residual':
+            # x0 and DDIM samples are physical camera-Z residuals / SCALE_M.
+            # Clamp rather than tanh: no hidden nonlinear target reparameterization.
+            safe_lower = torch.where(ray_valid, lower, torch.zeros_like(lower))
+            safe_upper = torch.where(ray_valid, upper, torch.zeros_like(upper))
+            shift = torch.maximum(torch.minimum(raw_shift, safe_upper), safe_lower)
+        else:
+            shift = cap_depth * torch.tanh(raw_shift / cap_depth)
+            if self.ray_constraints:
+                shift = torch.maximum(torch.minimum(shift, upper), lower)
         generated_orig = prior + ray * shift[:, None]
         generated_aug = (torch.cat((generated_orig, torch.ones_like(shift[:, None])), 1) @ aug.T)[:, :3]
-        inside = ((generated_aug >= pc[:3]) & (generated_aug < pc[3:])).all(dim=1)
+        inside = (((generated_aug >= pc[:3]) & (generated_aug < pc[3:])).all(dim=1)
+                  & ray_valid & torch.isfinite(generated_aug).all(dim=1))
+        if self.collect_pilot_diagnostics:
+            self.pilot_frames.append({key: value.detach() for key, value in {
+                'uv': uv, 'prior_depth': prior_depth, 'lower': lower, 'upper': upper,
+                'shift': shift, 'raw_shift': raw_shift, 'inside': inside, 'ray_valid': ray_valid,
+                'source_xyz': source_xyz, 'source_scan': anchors[repeat, 7],
+                'generated_xyz_original': generated_orig,
+            }.items()})
         if not inside.any():
             return None, None, (0, 0, 0), None, None
         # Batch index + 17 point columns matches the existing fusion input. Anchor RCS,
@@ -206,6 +376,16 @@ class OnlineRadarDiffusion(nn.Module):
         virtual[:, 0] = batch_index
         virtual[:, 1:4] = generated_aug[inside]
         virtual[:, 4:8] = anchors[repeat[inside], 4:8]
+        doppler_confidence = torch.ones(len(virtual), device=radar.device)
+        if self.attribute_mode == 'source_context':
+            projected, doppler_confidence = project_doppler_context(
+                source_xyz[inside], generated_orig[inside], anchors[repeat[inside], 4:8],
+                self.doppler_max_angle, self.doppler_prior_confidence)
+            # RCS is only available through anchor_attributes, never synthesized
+            # as a new surface measurement. The point's source flag disambiguates zeros.
+            virtual[:, 4] = 0
+            virtual[:, 5:7] = projected
+            self._frame_metrics['diffusion_doppler_projected'] = int((doppler_confidence > 0).sum())
         classes = mask_class[inside]
         supported = classes > 0
         if supported.any():
@@ -220,14 +400,71 @@ class OnlineRadarDiffusion(nn.Module):
             'image_uv': image_uv[inside],
             'offset_xyz': generated_aug[inside] - anchors[source_index, 1:4],
             'depth_shift': shift[inside],
+            'prior_camera_depth': prior_depth[inside],
+            'ray_direction': ray[inside],
             'mask_score': mask_score[inside],
             'image_quality': quality[inside],
-            'geometry_score': torch.exp(-shift[inside].abs() / cap_depth[inside].clamp_min(1e-3)),
+            'geometry_score': (torch.exp(-0.5 * ((generated_orig[inside].norm(dim=1) -
+                                source_xyz[inside].norm(dim=1)) / self.range_tolerance).square())
+                               if self.ray_constraints else
+                               torch.exp(-shift[inside].abs() / cap_depth[inside].clamp_min(1e-3))),
+            'doppler_estimate': virtual[:, 5:7],
+            'doppler_confidence': doppler_confidence,
+            'source_scan_id': anchors[repeat[inside], 7],
+            # Keyframe geometry is the training target; source_scan_id remains
+            # provenance. This does not perform dynamic-object motion compensation.
+            'target_scan_id': torch.zeros_like(doppler_confidence),
         }
         noise_loss = shift.sum() * 0
         depth_loss = shift.sum() * 0
         matched_count = 0
         if self.training:
+            if self.x0_target == 'lidar_depth_residual':
+                target, available, consistent, pixel_weight, target_index = lidar_depth_targets(
+                    batch_dict['diffusion_depth_map'][batch_index], uv,
+                    self.pixel_radius, self.max_depth_spread)
+                residual = target - prior_depth
+                matched = (consistent & inside & (residual >= lower) & (residual <= upper))
+                matched_count = int(matched.sum())
+                weight = normalized_match_weights(pixel_weight, target_index, matched)
+                if self.export_quality_targets:
+                    # Targets are aligned with the filtered virtual points, never
+                    # part of reader features, and absent from evaluation metadata.
+                    generated_meta.update({
+                        'quality_direct_error': (prior_depth + shift - target).abs()[inside].detach(),
+                        'quality_direct_weight': weight[inside].detach(),
+                        'quality_weak_error': torch.zeros_like(shift[inside]).detach(),
+                        'quality_weak_weight': torch.zeros_like(shift[inside]).detach(),
+                        'quality_weak_valid': torch.zeros_like(inside[inside]),
+                        'quality_weak_coefficient': 0.,
+                    })
+                self._frame_metrics.update({
+                    'diffusion_lidar_available': int(available.sum()),
+                    'diffusion_lidar_ambiguous': int((available & ~consistent).sum()),
+                    'diffusion_lidar_out_of_bounds': int((consistent & ~(
+                        (residual >= lower) & (residual <= upper))).sum()),
+                    'diffusion_lidar_weight_sum': float(weight.sum()),
+                })
+                if matched.any():
+                    x0 = residual[matched].detach() / SCALE_M
+                    t = torch.randint(len(self.schedule.alpha_bar), (len(x0),), device=x0.device,
+                                      **({'generator': original_rng} if original_rng is not None else {}))
+                    alpha = self.schedule.alpha_bar[t]
+                    noise = (torch.randn_like(x0) if original_rng is None else
+                             torch.randn(x0.shape, device=x0.device, generator=original_rng))
+                    noisy = alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise
+                    predicted = self.denoiser(noisy, t.float() / (len(self.schedule.alpha_bar) - 1),
+                                              condition[matched])
+                    w = weight[matched]
+                    noise_loss = ((predicted - noise).square() * w).sum() / w.sum().clamp_min(1e-6)
+                    depth_loss = (F.smooth_l1_loss(prior_depth[matched] + shift[matched],
+                        target[matched], beta=self.depth_loss_beta, reduction='none') * w).sum() / w.sum().clamp_min(1e-6)
+                weak_loss = self._weak_losses(batch_dict['diffusion_depth_map'][batch_index],
+                    uv, prior_depth, lower, upper, inside, matched, target_index, weight,
+                    condition, shift, weak_rng, generated_meta)
+                return (virtual, self.noise_weight * noise_loss + self.depth_weight * depth_loss + weak_loss,
+                        (len(virtual), matched_count, int(supported.sum())),
+                        (noise_loss.detach(), depth_loss.detach()), generated_meta)
             t = torch.randint(len(self.schedule.alpha_bar), (len(condition),), device=condition.device)
             alpha = self.schedule.alpha_bar[t]
             x0 = proxy_shift.detach() / SCALE_M
@@ -242,18 +479,22 @@ class OnlineRadarDiffusion(nn.Module):
             matched_count = int(matched.sum())
             if matched.any():
                 depth_loss = F.smooth_l1_loss(prior_depth[matched] + shift[matched],
-                                              target[matched], beta=1)
+                                              target[matched], beta=self.depth_loss_beta)
         return (virtual, self.noise_weight * noise_loss + self.depth_weight * depth_loss,
                 (len(virtual), matched_count, int(supported.sum())),
                 (noise_loss.detach(), depth_loss.detach()), generated_meta)
 
     def forward(self, batch_dict):
+        self.pilot_frames = []
         virtual_batches, losses, noise_losses, depth_losses = [], [], [], []
         generated_groups = []
         generated_count = matched_count = mask_supported = 0
+        extra_metrics = {}
         with torch.cuda.amp.autocast(enabled=False):
             for b in range(batch_dict['batch_size']):
                 virtual, loss, counts, components, meta = self._one_frame(batch_dict, b)
+                for name, value in self._frame_metrics.items():
+                    extra_metrics[name] = extra_metrics.get(name, 0) + value
                 generated_groups.append(meta)
                 if virtual is not None:
                     virtual_batches.append(virtual)
@@ -268,6 +509,10 @@ class OnlineRadarDiffusion(nn.Module):
                 batch_dict['points'] = torch.cat([batch_dict['points'], *virtual_batches], dim=0)
             batch_dict['diffusion_groups'] = generated_groups
             self.loss = torch.stack(losses).mean() if losses else batch_dict['points'].sum() * 0
+            if self.training:
+                # Empty/missing supervision still participates in DDP backward.
+                self.loss = self.loss + sum(p.reshape(-1)[0] * 0 for p in self.parameters()
+                                            if p.requires_grad)
         noise_mean = float(torch.stack(noise_losses).mean()) if noise_losses else 0.0
         depth_mean = float(torch.stack(depth_losses).mean()) if depth_losses else 0.0
         self.metrics = {'diffusion_generated': generated_count,
@@ -277,5 +522,5 @@ class OnlineRadarDiffusion(nn.Module):
                         'diffusion_depth_loss_raw': depth_mean,
                         'diffusion_noise_loss_weighted': self.noise_weight * noise_mean,
                         'diffusion_depth_loss_weighted': self.depth_weight * depth_mean,
-                        'diffusion_aux_loss': float(self.loss.detach())}
+                        'diffusion_aux_loss': float(self.loss.detach()), **extra_metrics}
         return batch_dict

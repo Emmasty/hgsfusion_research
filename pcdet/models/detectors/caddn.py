@@ -103,4 +103,12 @@ class CaDDN(Detector3DTemplate):
             tb_dict.update(tb_diffusion)
             tb_dict['loss_total'] = float(loss.detach())
 
+        if self.fusion:
+            reader = getattr(self.fusion_vfe.RadarVFE, 'reader', None)
+            if getattr(reader, 'quality_enabled', False):
+                loss = loss + reader.get_quality_loss()
+                tb_dict['loss_total'] = float(loss.detach())
+            tb_dict.update(getattr(getattr(self, 'fusion_after_bev', None), 'metrics', {}))
+            tb_dict.update(getattr(getattr(self.fusion_vfe.RadarVFE, 'reader', None), 'metrics', {}))
+
         return loss, tb_dict, disp_dict

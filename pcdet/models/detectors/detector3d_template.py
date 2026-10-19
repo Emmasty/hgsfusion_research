@@ -478,7 +478,7 @@ class Detector3DTemplate(nn.Module):
 
         logger.info('==> Done (loaded %d/%d)' % (len(update_model_state), len(state_dict)))
 
-    def load_params_with_optimizer(self, filename, to_cpu=False, optimizer=None, logger=None):
+    def load_params_with_optimizer(self, filename, to_cpu=False, optimizer=None, logger=None, scaler=None):
         if not os.path.isfile(filename):
             raise FileNotFoundError
 
@@ -487,6 +487,7 @@ class Detector3DTemplate(nn.Module):
         checkpoint = torch.load(filename, map_location=loc_type)
         epoch = checkpoint.get('epoch', -1)
         it = checkpoint.get('it', 0.0)
+        self.successful_optimizer_steps = int(checkpoint.get('successful_optimizer_steps', it))
 
         self._load_state_dict(checkpoint['model_state'], strict=True)
 
@@ -502,6 +503,15 @@ class Detector3DTemplate(nn.Module):
                 if os.path.exists(optimizer_filename):
                     optimizer_ckpt = torch.load(optimizer_filename, map_location=loc_type)
                     optimizer.load_state_dict(optimizer_ckpt['optimizer_state'])
+
+        if scaler is not None and scaler.is_enabled():
+            scaler_state = checkpoint.get('scaler_state')
+            if scaler_state:
+                scaler.load_state_dict(scaler_state)
+                logger.info('==> Restored AMP scaler state (scale %.1f)', scaler.get_scale())
+            else:
+                logger.info('==> Checkpoint has no AMP scaler state; keeping initial scale %.1f',
+                            scaler.get_scale())
 
         if 'version' in checkpoint:
             print('==> Checkpoint trained from version: %s' % checkpoint['version'])

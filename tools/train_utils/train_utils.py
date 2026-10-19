@@ -22,17 +22,22 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                     rank, tbar, total_it_each_epoch, dataloader_iter, tb_log=None, leave_pbar=False, 
                     use_logger_to_record=False, logger=None, logger_iter_interval=50, cur_epoch=None, 
                     total_epochs=None, ckpt_save_dir=None, ckpt_save_time_interval=300, show_gpu_stat=False,
-                    use_amp=False, fp32_offload=False):
+                    use_amp=False, fp32_offload=False, *, scaler):
     if total_it_each_epoch == len(train_loader):
         dataloader_iter = iter(train_loader)
 
     ckpt_save_cnt = 1
     start_it = accumulated_iter % total_it_each_epoch
 
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp, init_scale=optim_cfg.get('LOSS_SCALE_FP16', 2.0**16))
     optimizer_parameters = [param for group in optimizer.param_groups for param in group['params']]
     consecutive_amp_skips = 0
     amp_skipped_steps = 0
+    unwrapped_model = model.module if hasattr(model, 'module') else model
+    if not hasattr(unwrapped_model, 'successful_optimizer_steps'):
+        # Legacy checkpoints lack the exact counter; iteration is the closest
+        # available fallback. New checkpoints preserve actual successful steps.
+        unwrapped_model.successful_optimizer_steps = int(accumulated_iter)
+    online_diffusion = getattr(getattr(unwrapped_model, 'fusion_vfe', None), 'online_diffusion', None)
     
     if rank == 0:
         pbar = tqdm.tqdm(total=total_it_each_epoch, leave=leave_pbar, desc='train', dynamic_ncols=True)
@@ -64,6 +69,8 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             tb_log.add_scalar('meta_data/learning_rate', cur_lr, accumulated_iter)
 
         model.train()
+        if online_diffusion is not None:
+            online_diffusion.supervision_step = unwrapped_model.successful_optimizer_steps
         optimizer.zero_grad()
         if rank == 0 and cur_it == start_it and torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
@@ -86,11 +93,17 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                     cur_it == start_it or cur_it + 1 == total_it_each_epoch or
                     (accumulated_iter + 1) % max(logger_iter_interval or 50, 1) == 0):
                 unwrapped_model = model.module if hasattr(model, 'module') else model
-                denoiser = unwrapped_model.fusion_vfe.online_diffusion.denoiser
+                online_diffusion = unwrapped_model.fusion_vfe.online_diffusion
+                denoiser = online_diffusion.denoiser
                 grad_norm, grad_none, grad_total = _trainable_grad_summary(denoiser)
                 tb_dict['grad_denoiser_norm_preclip'] = grad_norm
                 tb_dict['grad_denoiser_none'] = grad_none
                 tb_dict['grad_denoiser_param_tensors'] = grad_total
+                if getattr(online_diffusion, 'train_condition_encoder', False):
+                    grad_norm, grad_none, grad_total = _trainable_grad_summary(online_diffusion.base)
+                    tb_dict['grad_condition_encoder_norm_preclip'] = grad_norm
+                    tb_dict['grad_condition_encoder_none'] = grad_none
+                    tb_dict['grad_condition_encoder_param_tensors'] = grad_total
             # GradScaler checks optimizer gradients before this call. Clipping
             # any parameter absent from the optimizer can otherwise introduce
             # NaNs into checked gradients without a second scaler check.
@@ -98,6 +111,7 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             scale_before = scaler.get_scale() if use_amp else None
             scaler.step(optimizer)
             scaler.update()
+            skipped = False
             if use_amp:
                 scale_after = scaler.get_scale()
                 skipped = scale_after < scale_before
@@ -110,6 +124,9 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                         f'AMP skipped 50 consecutive optimizer steps at epoch '
                         f'{cur_epoch + 1}, iteration {cur_it + 1}, rank {rank}'
                     )
+            if not skipped:
+                unwrapped_model.successful_optimizer_steps += 1
+            tb_dict['successful_optimizer_steps'] = unwrapped_model.successful_optimizer_steps
         except RuntimeError as exc:
             if logger is not None and torch.cuda.is_available() and 'out of memory' in str(exc).lower():
                 logger.error('CUDA OOM: allocated %.2f GiB, reserved %.2f GiB, peak allocated %.2f GiB, peak reserved %.2f GiB',
@@ -190,9 +207,41 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                             tb_dict.get('grad_denoiser_none', 0),
                             tb_dict.get('grad_denoiser_param_tensors', 0)
                         )
+                        if 'grad_condition_encoder_norm_preclip' in tb_dict:
+                            logger.info('Condition encoder grad before clipping %.3e, '
+                                        'missing %d/%d tensors',
+                                        tb_dict['grad_condition_encoder_norm_preclip'],
+                                        tb_dict['grad_condition_encoder_none'],
+                                        tb_dict['grad_condition_encoder_param_tensors'])
                     if use_amp:
                         logger.info('AMP scale %.1f, skipped steps this epoch %d',
                                     tb_dict['amp_scale'], tb_dict['amp_skipped_steps'])
+                    if 'diffusion_weak_matched' in tb_dict:
+                        logger.info('S1 weak supervision: direct %d, extra %d, union %d; '
+                                    'effective weak mass %.2f, coefficient %.4f; weak loss %.5f',
+                                    tb_dict['diffusion_lidar_matched'], tb_dict['diffusion_weak_matched'],
+                                    tb_dict['diffusion_supervised_union'], tb_dict['diffusion_weak_effective_mass'],
+                                    tb_dict['diffusion_weak_coefficient'], tb_dict['diffusion_weak_aux_loss'])
+                    if 'reader_quality_loss' in tb_dict:
+                        logger.info('Reader quality: loss %.5f (direct BCE %.4f, weighted weak BCE %.4f); '
+                                    'direct %d, weak %d, positive %.3f, predicted %.3f, Brier %.4f; '
+                                    'gate std %.4f, pure-generated %.4f, mixed %.4f',
+                                    tb_dict['reader_quality_loss'], tb_dict['reader_quality_direct_bce'],
+                                    tb_dict['reader_quality_weak_bce_weighted'],
+                                    tb_dict['reader_quality_direct_count'], tb_dict['reader_quality_weak_count'],
+                                    tb_dict['reader_quality_positive_fraction'], tb_dict['reader_quality_observed_mean'],
+                                    tb_dict['reader_quality_brier'], tb_dict['pillar_generated_gate_std'],
+                                    tb_dict['pillar_generated_only_gate_mean'], tb_dict['pillar_mixed_gate_mean'])
+                    if 'pillar_generated_points' in tb_dict:
+                        logger.info(
+                            'Pillar inputs: real %d, generated %d; cells real %d, generated %d, '
+                            'generated-only %d, mixed %d; generated weight %.4f, gate %.4f, '
+                            'reader update/real norm %.4f',
+                            tb_dict['pillar_real_points'], tb_dict['pillar_generated_points'],
+                            tb_dict['pillar_real_cells'], tb_dict['pillar_generated_cells'],
+                            tb_dict['pillar_generated_only_cells'], tb_dict['pillar_mixed_cells'],
+                            tb_dict['pillar_generated_weight_mean'], tb_dict['pillar_generated_gate_mean'],
+                            tb_dict['pillar_generated_update_ratio'])
                     
                     if show_gpu_stat and accumulated_iter % (3 * logger_iter_interval) == 0:
                         # To show the GPU utilization, please install gpustat through "pip install gpustat"
@@ -215,7 +264,7 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             if time_past_this_epoch // ckpt_save_time_interval >= ckpt_save_cnt:
                 ckpt_name = ckpt_save_dir / 'latest_model'
                 save_checkpoint(
-                    checkpoint_state(model, optimizer, cur_epoch, accumulated_iter), filename=ckpt_name,
+                    checkpoint_state(model, optimizer, cur_epoch, accumulated_iter, scaler=scaler), filename=ckpt_name,
                 )
                 logger.info(f'Save latest model to {ckpt_name}')
                 ckpt_save_cnt += 1
@@ -229,8 +278,14 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 start_epoch, total_epochs, start_iter, rank, tb_log, ckpt_save_dir, train_sampler=None,
                 lr_warmup_scheduler=None, ckpt_save_interval=1, max_ckpt_save_num=50,
                 merge_all_iters_to_one_epoch=False, use_amp=False, fp32_offload=False,
-                use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None):
+                use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None,
+                scaler=None):
     accumulated_iter = start_iter
+    # One scaler per training run, including direct callers of train_model.
+    # tools/train.py passes the instance whose state was restored at resume.
+    if scaler is None:
+        scaler = torch.cuda.amp.GradScaler(
+            enabled=use_amp, init_scale=optim_cfg.get('LOSS_SCALE_FP16', 2.0**16))
 
     # use for disable data augmentation hook
     hook_config = cfg.get('HOOK', None) 
@@ -269,7 +324,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 logger=logger, logger_iter_interval=logger_iter_interval,
                 ckpt_save_dir=ckpt_save_dir, ckpt_save_time_interval=ckpt_save_time_interval, 
                 show_gpu_stat=show_gpu_stat,
-                use_amp=use_amp, fp32_offload=fp32_offload
+                use_amp=use_amp, fp32_offload=fp32_offload, scaler=scaler
             )
 
             # save trained model
@@ -285,7 +340,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
 
                 ckpt_name = ckpt_save_dir / ('checkpoint_epoch_%d' % trained_epoch)
                 save_checkpoint(
-                    checkpoint_state(model, optimizer, trained_epoch, accumulated_iter), filename=ckpt_name,
+                    checkpoint_state(model, optimizer, trained_epoch, accumulated_iter, scaler=scaler), filename=ckpt_name,
                 )
 
 
@@ -296,7 +351,7 @@ def model_state_to_cpu(model_state):
     return model_state_cpu
 
 
-def checkpoint_state(model=None, optimizer=None, epoch=None, it=None):
+def checkpoint_state(model=None, optimizer=None, epoch=None, it=None, scaler=None):
     optim_state = optimizer.state_dict() if optimizer is not None else None
     if model is not None:
         if isinstance(model, torch.nn.parallel.DistributedDataParallel):
@@ -312,7 +367,10 @@ def checkpoint_state(model=None, optimizer=None, epoch=None, it=None):
     except:
         version = 'none'
 
-    return {'epoch': epoch, 'it': it, 'model_state': model_state, 'optimizer_state': optim_state, 'version': version}
+    unwrapped_model = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+    return {'epoch': epoch, 'it': it, 'model_state': model_state, 'optimizer_state': optim_state,
+            'successful_optimizer_steps': int(getattr(unwrapped_model, 'successful_optimizer_steps', it or 0)),
+            'scaler_state': scaler.state_dict() if scaler is not None else None, 'version': version}
 
 
 def save_checkpoint(state, filename='checkpoint'):
@@ -326,10 +384,12 @@ def save_checkpoint(state, filename='checkpoint'):
             torch.save({'optimizer_state': optimizer_state}, optimizer_filename)
 
     filename = '{}.pth'.format(filename)
+    temporary_filename = filename + '.tmp'
     if torch.__version__ >= '1.4':
-        torch.save(state, filename, _use_new_zipfile_serialization=False)
+        torch.save(state, temporary_filename, _use_new_zipfile_serialization=False)
     else:
-        torch.save(state, filename)
+        torch.save(state, temporary_filename)
+    os.replace(temporary_filename, filename)
 
 
 def disable_augmentation_hook(hook_config, dataloader, total_epochs, cur_epoch, cfg, flag, logger):

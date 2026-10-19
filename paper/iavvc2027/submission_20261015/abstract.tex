@@ -1,0 +1,14 @@
+\documentclass[conference,letterpaper,10pt]{IEEEtran}
+% Review draft. Fill author information before submission.
+\title{Radar-Anchored Depth Diffusion for Source-Aware Radar--Camera 3D Object Detection}
+\author{\IEEEauthorblockN{[Author names]}
+\IEEEauthorblockA{[Affiliations and email addresses]}}
+\begin{document}
+\maketitle
+\begin{abstract}
+Sparse 4D radar returns and imperfect image semantics make radar--camera 3D object detection challenging for automated vehicles. Densifying radar inputs introduces geometric hypotheses whose reliability differs from that of measured echoes, requiring generation and fusion to account for their provenance. We present a radar-anchored depth diffusion framework with source-aware fusion. Measured radar returns seed local candidates through spherical-coordinate perturbations. A conditional one-dimensional denoiser refines camera-frame depth along each candidate ray using radar attributes, local radar geometry, image patches, and segmentation support. Refinement is bounded by candidate displacement and range consistency with the source return. Segmentation provides soft guidance, while a radar-selected candidate slot is retained independently of image support. During training, sparse projected LiDAR depths supervise residual denoising and sampled depth predictions; ambiguous local depth matches are excluded and repeated matches are downweighted. LiDAR is not required at inference. The radar backbone processes measured points only, while generated candidates enter a separate aggregation path. Source-conditioned attention groups each candidate with its measured anchor, retains the measured return as an attention option, and normalizes candidate contributions by group size. Candidate updates are bilinearly scattered into bird's-eye view and combined with an independent radar path and gated dense camera features. Original radar cross-section and Doppler measurements remain source context rather than being assigned as newly observed candidate attributes. Preliminary diagnostics on four held-out frames from the training split show that ray-aligned refinement preserves candidate image projections within 0.001 pixels, but the earlier proxy-target diffusion does not outperform deterministic correction in matched depth error. Earlier full-split detection experiments likewise show no consistent gain from densification alone. These observations motivate the revised directly supervised, source-aware design. CPU checks verify its geometric constraints, inference independence from LiDAR, and generator--fusion gradient connectivity; controlled detection evaluation of the revised model remains ongoing.
+\end{abstract}
+\begin{IEEEkeywords}
+4D radar, radar--camera fusion, conditional diffusion, source-aware fusion, 3D object detection
+\end{IEEEkeywords}
+\end{document}

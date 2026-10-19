@@ -44,6 +44,9 @@ class FusionVFE(nn.Module):
         if self.model_cfg.get('OnlineDiffusion', None) is not None:
             self.online_diffusion = OnlineRadarDiffusion(
                 self.model_cfg.OnlineDiffusion, point_cloud_range)
+        if getattr(getattr(RadarVFE, 'reader', None), 'quality_enabled', False):
+            if self.online_diffusion is None or not self.online_diffusion.export_quality_targets:
+                raise ValueError('Reader geometry quality requires OnlineDiffusion.EXPORT_QUALITY_TARGETS=True')
 
         if self.model_cfg.get('ImageFeatureSampler', None) is not None:
             sampler_name = self.model_cfg.ImageFeatureSampler.NAME
