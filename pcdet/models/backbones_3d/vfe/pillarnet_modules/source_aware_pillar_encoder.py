@@ -67,11 +67,12 @@ class SourceAwarePillarFeatureNet(nn.Module):
         retain their confidence, support cap and successful-update warmup.
         """
         zero = logits.sum() * 0
-        losses, direct_losses, weak_losses = [], [], []
+        losses, direct_losses, weak_losses, surface_losses = [], [], [], []
         direct_count = weak_count = 0
+        surface_count = 0
         positive = predicted = correct = brier = 0.
         for frame_logits, points, meta in zip(logits.split(lengths), points_list, groups):
-            direct_loss = weak_loss = frame_logits.sum() * 0
+            direct_loss = weak_loss = surface_loss = frame_logits.sum() * 0
             if len(frame_logits):
                 xyz = points[points[:, -2] <= 0.5, :3]
                 valid = (torch.isfinite(xyz).all(1) & (xyz >= self.pc_range[:3]).all(1) &
@@ -107,11 +108,30 @@ class SourceAwarePillarFeatureNet(nn.Module):
                     weak_loss = (F.binary_cross_entropy_with_logits(
                         frame_logits[weak_valid], label, reduction='none') * w).sum() / len(label)
                 coefficient = float(meta['quality_weak_coefficient'])
+                if 'quality_surface_valid' in meta:
+                    for key in ('quality_surface_valid', 'quality_surface_error', 'quality_surface_weight',
+                                'quality_surface_uncertainty'):
+                        if meta[key].shape != valid.shape:
+                            raise ValueError(f'Misaligned generated surface quality metadata: {key}')
+                    error = meta['quality_surface_error'][valid].detach()
+                    uncertainty = meta['quality_surface_uncertainty'][valid].detach()
+                    # Do not classify uncertain labels straddling the 0.5m boundary.
+                    clear = ((error + 2 * uncertainty < self.quality_threshold) |
+                             (error - 2 * uncertainty >= self.quality_threshold))
+                    surface_valid = meta['quality_surface_valid'][valid].detach() & clear
+                    if surface_valid.any():
+                        label = (error[surface_valid] < self.quality_threshold).float()
+                        w = meta['quality_surface_weight'][valid][surface_valid].detach()
+                        surface_count += len(label)
+                        surface_loss = float(meta['quality_surface_coefficient']) * (
+                            F.binary_cross_entropy_with_logits(frame_logits[surface_valid], label,
+                                                              reduction='none') * w).sum() / len(label)
             else:
                 coefficient = 0.
             direct_losses.append(direct_loss)
             weak_losses.append(coefficient * weak_loss)
-            losses.append(direct_loss + coefficient * weak_loss)
+            surface_losses.append(surface_loss)
+            losses.append(direct_loss + coefficient * weak_loss + surface_loss)
         raw = torch.stack(losses).mean() if losses else zero
         self.quality_loss = self.quality_loss_weight * raw
         # Ensure every head parameter participates even on an empty DDP rank.
@@ -123,6 +143,8 @@ class SourceAwarePillarFeatureNet(nn.Module):
             'reader_quality_weak_bce_weighted': float(torch.stack(weak_losses).mean().detach()) if losses else 0.,
             'reader_quality_direct_count': direct_count,
             'reader_quality_weak_count': weak_count,
+            'reader_quality_surface_count': surface_count,
+            'reader_quality_surface_bce_weighted': float(torch.stack(surface_losses).mean().detach()) if losses else 0.,
             'reader_quality_positive_fraction': positive / max(direct_count, 1),
             'reader_quality_observed_mean': predicted / max(direct_count, 1),
             'reader_quality_accuracy': correct / max(direct_count, 1),

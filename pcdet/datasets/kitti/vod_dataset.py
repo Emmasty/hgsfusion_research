@@ -162,13 +162,16 @@ class VODDataset(DatasetTemplate):
         depth /= 256.0
         return depth
 
-    def get_diffusion_depth_map(self, idx, image_shape):
-        """Sparse LiDAR camera-Z targets, used only by the online generator loss."""
+    def get_diffusion_depth_map(self, idx, image_shape, include_surface=False):
+        """Training camera-Z map; optionally retain the winning measured camera XYZ."""
         path = Path(self.dataset_cfg.DATA_LIDAR_PATH) / 'training/velodyne' / (idx + '.bin')
         xyz = np.fromfile(path, dtype=np.float32).reshape(-1, 4)[:, :3]
         lidar_calib = calibration_kitti.Calibration(
             Path(self.dataset_cfg.DATA_LIDAR_PATH) / 'training/calib' / (idx + '.txt'))
         uv, depth = lidar_calib.lidar_to_img(xyz)
+        if include_surface:
+            from diffusion_online.surface_teacher import rasterize_depth_and_surface
+            return rasterize_depth_and_surface(uv, lidar_calib.lidar_to_rect(xyz), image_shape)
         h, w = image_shape
         px = np.rint(uv).astype(np.int64)
         valid = np.isfinite(uv).all(axis=1) & np.isfinite(depth)
@@ -593,7 +596,12 @@ class VODDataset(DatasetTemplate):
         if self.online_diffusion and self.training:
             # Added after augmentation: this map remains in the original camera view.
             # The online module projects through the inverse lidar_aug_matrix.
-            data_dict['diffusion_depth_map'] = self.get_diffusion_depth_map(sample_idx, img_shape)
+            if self.dataset_cfg.get('LIDAR_SURFACE_SUPERVISION', False):
+                depth, surface = self.get_diffusion_depth_map(sample_idx, img_shape, include_surface=True)
+                data_dict['diffusion_depth_map'] = depth
+                data_dict['diffusion_surface_points'] = surface
+            else:
+                data_dict['diffusion_depth_map'] = self.get_diffusion_depth_map(sample_idx, img_shape)
         if self.online_diffusion:
             score, classes = self.get_diffusion_mask_maps(sample_idx, img_shape)
             data_dict['diffusion_mask_score_map'] = score

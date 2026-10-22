@@ -232,6 +232,15 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                                     tb_dict['reader_quality_positive_fraction'], tb_dict['reader_quality_observed_mean'],
                                     tb_dict['reader_quality_brier'], tb_dict['pillar_generated_gate_std'],
                                     tb_dict['pillar_generated_only_gate_mean'], tb_dict['pillar_mixed_gate_mean'])
+                    if 'diffusion_surface_matched' in tb_dict:
+                        logger.info('LiDAR surface: eligible %d, accepted %d, positive-weight %d; '
+                                    'mass %.2f, coefficient %.4f, loss %.5f; plane RMSE %.3fm, '
+                                    'depth uncertainty %.3fm; quality labels %d',
+                                    tb_dict['diffusion_surface_eligible'], tb_dict['diffusion_surface_matched'],
+                                    tb_dict['diffusion_surface_positive_queries'], tb_dict['diffusion_surface_effective_mass'],
+                                    tb_dict['diffusion_surface_coefficient'], tb_dict['diffusion_surface_aux_loss'],
+                                    tb_dict['diffusion_surface_rmse_m'], tb_dict['diffusion_surface_depth_uncertainty_m'],
+                                    tb_dict.get('reader_quality_surface_count', 0))
                     if 'pillar_generated_points' in tb_dict:
                         logger.info(
                             'Pillar inputs: real %d, generated %d; cells real %d, generated %d, '

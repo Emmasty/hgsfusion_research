@@ -16,6 +16,8 @@ from diffusion_online.geometry import (
     project_doppler_context, select_image_supported_rays,
 )
 from diffusion_online.lidar_teacher import local_depth_teacher, cap_support_mass
+from diffusion_online.surface_teacher import local_surface_teacher
+from diffusion_online.image_cross_attention import LocalImageDepthDenoiser
 
 
 class OnlineRadarDiffusion(nn.Module):
@@ -30,6 +32,20 @@ class OnlineRadarDiffusion(nn.Module):
         self.base.requires_grad_(self.train_condition_encoder)
         self.denoiser = DepthDenoiser()
         self.denoiser.load_state_dict(checkpoint['denoiser'])
+        attention_config = config.get('IMAGE_CROSS_ATTENTION', {})
+        self.use_image_attention = bool(attention_config.get('ENABLED', False))
+        if self.use_image_attention:
+            denoiser = LocalImageDepthDenoiser(
+                image_channels=attention_config.get('IMAGE_CHANNELS', [64, 64, 64, 64]),
+                hidden_dim=int(attention_config.get('HIDDEN_DIM', 64)),
+                num_heads=int(attention_config.get('NUM_HEADS', 4)),
+                window_size=int(attention_config.get('WINDOW_SIZE', 3)),
+                gain_init=float(attention_config.get('GAIN_INIT', 0.1)))
+            denoiser.net.load_state_dict(self.denoiser.net.state_dict())
+            self.denoiser = denoiser
+            # Camera information enters exclusively through spatial K/V in this
+            # variant. Keep the old patch encoder for legacy checkpoint layout.
+            self.base.image_encoder.requires_grad_(False)
         self.schedule = DepthSchedule()
         self.candidate_cfg = checkpoint['candidate_config']
         self.samples_per_anchor = int(config.get('SAMPLES_PER_ANCHOR', 4))
@@ -55,6 +71,10 @@ class OnlineRadarDiffusion(nn.Module):
         self.weak_teacher = config.get('WEAK_TEACHER', 'none')
         self.weak_weight = float(config.get('WEAK_WEIGHT', 0.25))
         self.weak_warmup = int(config.get('WEAK_WARMUP_STEPS', 100))
+        self.surface_cfg = config.get('SURFACE_SUPERVISION', {})
+        self.surface_enabled = bool(self.surface_cfg.get('ENABLED', False))
+        self.surface_weight = float(self.surface_cfg.get('WEIGHT', 0.025))
+        self.surface_warmup = int(self.surface_cfg.get('WARMUP_STEPS', 500))
         self.isolate_pilot_rng = bool(config.get('PILOT_RNG_ISOLATION', False))
         self.pilot_seed = int(config.get('PILOT_SEED', 20261018))
         self.supervision_step = 0
@@ -64,6 +84,12 @@ class OnlineRadarDiffusion(nn.Module):
         self.pilot_frames = []
         if self.weak_teacher not in ('none', 'reachable6', 'gaussian'):
             raise ValueError('WEAK_TEACHER must be none, reachable6 or gaussian')
+        if self.surface_enabled and (self.x0_target != 'lidar_depth_residual' or self.weak_teacher != 'reachable6'):
+            raise ValueError('Surface supervision augments lidar_depth_residual + reachable6 S1 only')
+        if self.surface_weight <= 0 or self.surface_warmup < 0:
+            raise ValueError('Surface weight must be positive and warmup nonnegative')
+        if self.surface_enabled and self.depth_weight <= 0:
+            raise ValueError('Surface quality weighting requires positive DEPTH_WEIGHT')
         if self.weak_weight < 0 or self.weak_warmup < 0:
             raise ValueError('Weak supervision weight/warmup must be nonnegative')
         if self.depth_loss_beta <= 0:
@@ -74,6 +100,8 @@ class OnlineRadarDiffusion(nn.Module):
             raise ValueError('Weak LiDAR teachers require lidar_depth_residual')
         if self.x0_target not in ('proxy', 'lidar_depth_residual'):
             raise ValueError('X0_TARGET must be proxy or lidar_depth_residual')
+        if self.use_image_attention and self.x0_target != 'lidar_depth_residual':
+            raise ValueError('Image cross-attention requires lidar_depth_residual supervision')
         if self.train_condition_encoder and self.x0_target != 'lidar_depth_residual':
             raise ValueError('TRAIN_CONDITION_ENCODER requires X0_TARGET=lidar_depth_residual '
                              'so the proxy teacher target stays fixed in legacy experiments')
@@ -108,7 +136,8 @@ class OnlineRadarDiffusion(nn.Module):
             (seed * 1000003 + frame * 97 + stream * 1000000007) % (2 ** 63 - 1))
 
     def _weak_losses(self, depth_map, uv, prior_depth, lower, upper, inside,
-                     direct, direct_ids, direct_weight, condition, shift, rng, generated_meta=None):
+                     direct, direct_ids, direct_weight, condition, shift, rng, generated_meta=None,
+                     support_context=None, image_context=None):
         zero = shift.sum() * 0
         if self.weak_teacher == 'none':
             return zero
@@ -117,6 +146,9 @@ class OnlineRadarDiffusion(nn.Module):
         valid = teacher['valid'] & inside & ~direct
         weight, stats = cap_support_mass(teacher['quality'], teacher['support_ids'],
             teacher['support_weights'], valid, direct_ids[direct], direct_weight[direct])
+        if support_context is not None:
+            support_context.update(valid=valid, weight=weight, ids=teacher['support_ids'],
+                                   mixture=teacher['support_weights'])
         count = int(valid.sum())
         coefficient = self.weak_weight * (min(1., self.supervision_step / self.weak_warmup)
                                          if self.weak_warmup else 1.)
@@ -133,8 +165,9 @@ class OnlineRadarDiffusion(nn.Module):
             t = torch.randint(len(self.schedule.alpha_bar), x0.shape, device=x0.device, generator=rng)
             noise = torch.randn(x0.shape, device=x0.device, generator=rng)
             alpha = self.schedule.alpha_bar[t]
-            prediction = self.denoiser(alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
-                t.float() / (len(self.schedule.alpha_bar) - 1), condition[valid])
+            prediction = self._predict_noise(alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
+                t.float() / (len(self.schedule.alpha_bar) - 1), condition[valid],
+                image_context.select(valid) if image_context is not None else None)
             w = weight[valid]
             # Divide by query count: low confidence must reduce total loss mass.
             noise_loss = ((prediction - noise).square() * w).sum() / count
@@ -151,6 +184,66 @@ class OnlineRadarDiffusion(nn.Module):
             **{f'diffusion_weak_{key}': value for key, value in stats.items()},
         })
         return weighted
+
+    def _surface_losses(self, batch, batch_index, uv, prior_depth, lower, upper, inside,
+                        direct, direct_ids, direct_weight, weak, shift, meta):
+        """Additional depth-only plane loss; existing x0/noise losses stay intact."""
+        records = batch.get('diffusion_surface_points')
+        if records is None:
+            raise ValueError('Surface supervision requires DATA_CONFIG.LIDAR_SURFACE_SUPERVISION=True')
+        records = records[records[:, 0] == batch_index, 1:]
+        eligible = inside & ~direct & ~weak['valid']
+        selected = eligible.nonzero(as_tuple=True)[0]
+        arguments = {key.lower():value for key, value in self.surface_cfg.items()
+                     if key not in ('ENABLED', 'WEIGHT', 'WARMUP_STEPS')}
+        teacher = local_surface_teacher(records, batch['diffusion_depth_map'][batch_index].shape,
+            uv[selected], prior_depth[selected], lower[selected], upper[selected],
+            batch['trans_cam_to_img'][batch_index].float(), **arguments)
+        valid = teacher['valid']
+        # Reserve actual direct+S1 loads before assigning any surface support.
+        used = (weak['mixture'] * weak['weight'][:, None]) > 0
+        reserve_ids = torch.cat((direct_ids[direct], weak['ids'][used]))
+        reserve_weight = torch.cat((direct_weight[direct],
+                                    (weak['mixture'] * weak['weight'][:, None])[used]))
+        weight, stats = cap_support_mass(teacher['quality'], teacher['support_ids'],
+            teacher['support_weights'], valid, reserve_ids, reserve_weight)
+        count = int(valid.sum())
+        positive = valid & (weight > 0)
+        coefficient = self.surface_weight * (min(1., self.supervision_step / self.surface_warmup)
+                                             if self.surface_warmup else 1.)
+        raw = shift.sum() * 0
+        if count:
+            error_loss = F.smooth_l1_loss(prior_depth[selected][valid] + shift[selected][valid],
+                teacher['target'][valid], beta=self.depth_loss_beta, reduction='none')
+            raw = (error_loss * weight[valid]).sum() / count
+        loss = coefficient * raw
+        if self.export_quality_targets:
+            # Keep the new teacher separate so S1 BCE keeps its denominator.
+            error, aligned_weight, aligned_valid = torch.zeros_like(shift), torch.zeros_like(shift), torch.zeros_like(inside)
+            uncertainty = torch.zeros_like(shift)
+            error[selected] = (prior_depth[selected] + shift[selected] - teacher['target']).abs().detach()
+            aligned_weight[selected] = weight
+            aligned_valid[selected] = positive
+            uncertainty[selected] = teacher['depth_uncertainty']
+            meta.update(quality_surface_error=error[inside].detach(),
+                        quality_surface_weight=aligned_weight[inside].detach(),
+                        quality_surface_valid=aligned_valid[inside].detach(),
+                        quality_surface_uncertainty=uncertainty[inside].detach(),
+                        quality_surface_coefficient=coefficient / max(self.depth_weight, 1e-8))
+        self._frame_metrics.update({
+            'diffusion_surface_eligible': len(selected),
+            'diffusion_surface_matched': count,
+            'diffusion_surface_positive_queries': int(positive.sum()),
+            'diffusion_surface_effective_mass': stats['effective_mass'],
+            'diffusion_surface_max_pixel_mass': stats['max_pixel_mass'],
+            'diffusion_surface_coefficient': coefficient,
+            'diffusion_surface_depth_loss_raw': float(raw.detach()),
+            'diffusion_surface_aux_loss': float(loss.detach()),
+            'diffusion_surface_rmse_m': float(teacher['rmse'][valid].mean()) if count else 0.,
+            'diffusion_surface_depth_uncertainty_m': float(teacher['depth_uncertainty'][valid].mean()) if count else 0.,
+            'diffusion_supervised_union': int(direct.sum()) + int(weak['valid'].sum()) + count,
+        })
+        return loss
 
     @staticmethod
     def project(xyz, radar_to_cam, cam_to_img):
@@ -191,14 +284,31 @@ class OnlineRadarDiffusion(nn.Module):
         target = depth.gather(1, best[:, None]).squeeze(1)
         return target, torch.isfinite(best_gap2)
 
-    def _sample(self, condition, steps, generator=None):
+    def _predict_noise(self, noisy, time, condition, image_context=None):
+        if self.use_image_attention:
+            if image_context is None:
+                raise ValueError('Image cross-attention requires prepared camera context')
+            return self.denoiser(noisy, time, condition, image_context)
+        return self.denoiser(noisy, time, condition)
+
+    def _radar_condition(self, features):
+        # Last two pilot features are image mask score and photometric quality.
+        # Retain calibrated candidate geometry but exclude camera appearance.
+        radar_features = features.clone()
+        radar_features[:, 21:] = 0
+        condition = self.base.condition(torch.cat((radar_features,
+            features.new_zeros((len(features), 16))), dim=1))
+        proxy_shift = self.base.depth_head(condition).squeeze(1).tanh() * self.base.max_depth_shift_m
+        return condition, proxy_shift
+
+    def _sample(self, condition, steps, generator=None, image_context=None):
         times = torch.linspace(len(self.schedule.alpha_bar) - 1, 0, steps,
                                device=condition.device).round().long().unique_consecutive()
         x = torch.randn(len(condition), device=condition.device, generator=generator)
         for i, t in enumerate(times):
             alpha = self.schedule.alpha_bar[t]
             time = torch.full_like(x, t.float() / (len(self.schedule.alpha_bar) - 1))
-            eps = self.denoiser(x, time, condition)
+            eps = self._predict_noise(x, time, condition, image_context)
             clean = (x - (1 - alpha).sqrt() * eps) / alpha.sqrt()
             if i + 1 < len(times):
                 next_alpha = self.schedule.alpha_bar[times[i + 1]]
@@ -330,11 +440,26 @@ class OnlineRadarDiffusion(nn.Module):
         # encoded features and the depth-head reference can learn through the
         # denoiser; the reference is a condition only, never the LiDAR x0 target.
         with torch.set_grad_enabled(torch.is_grad_enabled() and self.train_condition_encoder):
-            condition, _, proxy_shift = self.base(features, patches, prior_depth,
-                                                   drop_image=bool(drop_image))
+            if self.use_image_attention:
+                condition, proxy_shift = self._radar_condition(features)
+            else:
+                condition, _, proxy_shift = self.base(features, patches, prior_depth,
+                                                       drop_image=bool(drop_image))
         condition = torch.cat((condition, (proxy_shift / 5)[:, None]), dim=1)
+        image_context = None
+        if self.use_image_attention:
+            image_features = batch_dict.get('features')
+            if not isinstance(image_features, (tuple, list)):
+                raise ValueError('Run ImageVFE.ffn before diffusion to expose multi-scale camera features')
+            image_context = self.denoiser.prepare_image_context(
+                [feature[batch_index] for feature in image_features], image_uv,
+                (height, width), (frame_height, frame_width), quality, drop_image=drop_image)
+            self._frame_metrics.update({
+                'diffusion_image_token_valid_fraction': float(image_context.valid.float().mean()),
+                'diffusion_image_context_available': int(image_context.valid.any(dim=1).sum()),
+            })
         raw_shift = self._sample(condition, self.steps_train if self.training else self.steps_eval,
-                                 generator)
+                                 generator, image_context)
         if self.ray_constraints:
             camera_origin, ray = camera_rays(uv, r2c, p2)
         else:
@@ -453,16 +578,22 @@ class OnlineRadarDiffusion(nn.Module):
                     noise = (torch.randn_like(x0) if original_rng is None else
                              torch.randn(x0.shape, device=x0.device, generator=original_rng))
                     noisy = alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise
-                    predicted = self.denoiser(noisy, t.float() / (len(self.schedule.alpha_bar) - 1),
-                                              condition[matched])
+                    predicted = self._predict_noise(noisy, t.float() / (len(self.schedule.alpha_bar) - 1),
+                                              condition[matched],
+                                              image_context.select(matched) if image_context is not None else None)
                     w = weight[matched]
                     noise_loss = ((predicted - noise).square() * w).sum() / w.sum().clamp_min(1e-6)
                     depth_loss = (F.smooth_l1_loss(prior_depth[matched] + shift[matched],
                         target[matched], beta=self.depth_loss_beta, reduction='none') * w).sum() / w.sum().clamp_min(1e-6)
+                weak_context = {} if self.surface_enabled else None
                 weak_loss = self._weak_losses(batch_dict['diffusion_depth_map'][batch_index],
                     uv, prior_depth, lower, upper, inside, matched, target_index, weight,
-                    condition, shift, weak_rng, generated_meta)
-                return (virtual, self.noise_weight * noise_loss + self.depth_weight * depth_loss + weak_loss,
+                    condition, shift, weak_rng, generated_meta, weak_context, image_context)
+                surface_loss = shift.sum() * 0
+                if self.surface_enabled:
+                    surface_loss = self._surface_losses(batch_dict, batch_index, uv, prior_depth,
+                        lower, upper, inside, matched, target_index, weight, weak_context, shift, generated_meta)
+                return (virtual, self.noise_weight * noise_loss + self.depth_weight * depth_loss + weak_loss + surface_loss,
                         (len(virtual), matched_count, int(supported.sum())),
                         (noise_loss.detach(), depth_loss.detach()), generated_meta)
             t = torch.randint(len(self.schedule.alpha_bar), (len(condition),), device=condition.device)
@@ -523,4 +654,8 @@ class OnlineRadarDiffusion(nn.Module):
                         'diffusion_noise_loss_weighted': self.noise_weight * noise_mean,
                         'diffusion_depth_loss_weighted': self.depth_weight * depth_mean,
                         'diffusion_aux_loss': float(self.loss.detach()), **extra_metrics}
+        if self.use_image_attention:
+            self.metrics['diffusion_image_attention_gain'] = float(self.denoiser.image_gain.detach())
+            self.metrics['diffusion_image_token_valid_fraction'] = extra_metrics.get(
+                'diffusion_image_token_valid_fraction', 0.) / batch_dict['batch_size']
         return batch_dict

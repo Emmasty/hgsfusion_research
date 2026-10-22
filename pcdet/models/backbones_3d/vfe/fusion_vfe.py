@@ -44,6 +44,12 @@ class FusionVFE(nn.Module):
         if self.model_cfg.get('OnlineDiffusion', None) is not None:
             self.online_diffusion = OnlineRadarDiffusion(
                 self.model_cfg.OnlineDiffusion, point_cloud_range)
+        if self.online_diffusion is not None and self.online_diffusion.use_image_attention:
+            if ImageVFE.use_depth:
+                raise ValueError('Diffusion image cross-attention currently requires ImageVFE.USE_DEPTH=False')
+            channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
+            if self.online_diffusion.denoiser.image_channels != (channels,) * ImageVFE.feature_num:
+                raise ValueError('Diffusion IMAGE_CHANNELS must match ImageVFE reduced multi-scale features')
         if getattr(getattr(RadarVFE, 'reader', None), 'quality_enabled', False):
             if self.online_diffusion is None or not self.online_diffusion.export_quality_targets:
                 raise ValueError('Reader geometry quality requires OnlineDiffusion.EXPORT_QUALITY_TARGETS=True')
@@ -122,10 +128,18 @@ class FusionVFE(nn.Module):
         return output_feature_dim
 
     def forward(self, batch_dict):
-        if self.online_diffusion is not None:
+        if self.online_diffusion is not None and self.online_diffusion.use_image_attention:
+            # Encode the camera once; reuse its 2D features for every denoising
+            # step and defer the large voxel volume until generation finishes.
+            batch_dict = self.ImageVFE.ffn(batch_dict)
             batch_dict = self.online_diffusion(batch_dict)
-        for vfe in self.vfe_module_list:
-            batch_dict = vfe(batch_dict)
+            batch_dict = self.ImageVFE.f2v(batch_dict)
+            batch_dict = self.RadarVFE(batch_dict)
+        else:
+            if self.online_diffusion is not None:
+                batch_dict = self.online_diffusion(batch_dict)
+            for vfe in self.vfe_module_list:
+                batch_dict = vfe(batch_dict)
         if self.image_bev_projector is not None:
             batch_dict = self.image_bev_projector(batch_dict)
         if self.use_image_sampler:

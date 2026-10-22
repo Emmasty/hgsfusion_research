@@ -24,7 +24,19 @@ def build_optimizer(model, optim_cfg):
             return len(children(m))
 
         flatten_model = lambda m: sum(map(flatten_model, m.children()), []) if num_children(m) else [m]
-        get_layer_groups = lambda m: [nn.Sequential(*flatten_model(m))]
+
+        def get_layer_groups(m):
+            layers = flatten_model(m)
+            # Leaf-only flattening misses nn.Parameters registered directly on
+            # a parent that also owns children (e.g. embeddings/residual gains).
+            # Append those parameters to the existing non-BN group; retain the
+            # old groups/order when none are missing, including for resume.
+            covered = {id(param) for layer in layers for param in layer.parameters()}
+            parent_parameters = [param for param in m.parameters()
+                                 if param.requires_grad and id(param) not in covered]
+            if parent_parameters:
+                layers.append(nn.ParameterList(parent_parameters))
+            return [nn.Sequential(*layers)]
         betas = optim_cfg.get('BETAS', (0.9, 0.99))
         betas = tuple(betas)
         optimizer_func = partial(optim.Adam, betas=betas)

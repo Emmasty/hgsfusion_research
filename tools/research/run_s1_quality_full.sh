@@ -4,9 +4,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 train_python="${TRAIN_PYTHON:-/home/zhangyan/.conda/envs/hgsfusion/bin/python}"
 train_gpus="${TRAIN_GPUS:-0,1,2,3}"
-train_tag="${TRAIN_TAG:-s1_beta05_quality_full_$(date +%Y%m%d-%H%M%S)}"
-train_cfg="tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality.yaml"
-train_output="output/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality/$train_tag"
+train_tag="${TRAIN_TAG:-${TRAIN_PREFIX:-s1_beta05_quality_full}_$(date +%Y%m%d-%H%M%S)}"
+train_cfg="${TRAIN_CFG:-tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality.yaml}"
+train_config_name="$(basename "$train_cfg" .yaml)"
+train_output="output/cfgs/hgsfusion/$train_config_name/$train_tag"
 IFS=',' read -r -a train_gpu_array <<< "$train_gpus"
 if [[ "${#train_gpu_array[@]}" -ne 4 ]]; then
     echo 'TRAIN_GPUS must contain exactly four GPUs (default: 0,1,2,3).' >&2
@@ -45,6 +46,16 @@ assert cfg.DATA_CONFIG.PILOT_TRAIN_FRAMES == cfg.DATA_CONFIG.PILOT_VAL_FRAMES ==
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == 'reachable6'
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
 assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
+surface = cfg.MODEL.FusionVFE.OnlineDiffusion.get('SURFACE_SUPERVISION', {})
+attention = cfg.MODEL.FusionVFE.OnlineDiffusion.get('IMAGE_CROSS_ATTENTION', {})
+if attention.get('ENABLED', False):
+    assert not cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH
+    channels = cfg.MODEL.FusionVFE.ImageVFE.FFN.CHANNEL_REDUCE.out_channels
+    levels = cfg.MODEL.FusionVFE.ImageVFE.F2V.FEATURE_NUM
+    assert attention.IMAGE_CHANNELS == [channels] * levels
+if surface.get('ENABLED', False):
+    assert cfg.DATA_CONFIG.get('LIDAR_SURFACE_SUPERVISION', False)
+    assert surface.WEIGHT > 0 and surface.MIN_SUPPORT >= 3
 initial = Path(cfg.MODEL.FusionVFE.OnlineDiffusion.CHECKPOINT)
 image_initial = Path(cfg.MODEL.FusionVFE.ImageVFE.FFN.DDN.ARGS.pretrained_path)
 assert initial.is_file() and image_initial.is_file(), 'Missing initialization checkpoint'
@@ -68,8 +79,19 @@ files = [Path(sys.argv[1]), Path('tools/research/run_s1_quality_full.sh'),
     Path('pcdet/models/detectors/caddn.py'), Path('pcdet/models/detectors/detector3d_template.py'),
     Path('pcdet/models/fusion/fusion_after_bev_anchor_groups.py'),
     Path('diffusion_online/geometry.py'), Path('diffusion_online/lidar_teacher.py'),
+    Path('diffusion_online/image_cross_attention.py'),
+    Path('diffusion_debug01/oned_model.py'), Path('diffusion_test/radar_prior_model.py'),
+    Path('diffusion_online/surface_teacher.py'), Path('pcdet/datasets/kitti/vod_dataset.py'),
+    Path('pcdet/datasets/dataset.py'),
     Path('tools/train.py'), Path('tools/train_utils/train_utils.py'),
+    Path('tools/train_utils/optimization/__init__.py'),
+    Path('tools/train_utils/optimization/fastai_optim.py'),
+    Path('tools/train_utils/optimization/learning_schedules_fastai.py'),
     Path('tools/cfgs/dataset_configs/vod_fusion.yaml')]
+if surface.get('ENABLED', False):
+    files.append(Path('tools/research/run_s1_surface_quality_full.sh'))
+if attention.get('ENABLED', False):
+    files.append(Path('tools/research/run_s1_surface_cross_attention_full.sh'))
 hashes = {}
 for source in files:
     target = output / 'source_snapshot' / source
