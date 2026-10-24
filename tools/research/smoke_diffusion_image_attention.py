@@ -45,7 +45,37 @@ def main():
     logger = common_utils.create_logger()
     dataset, loader, _ = build_dataloader(cfg.DATA_CONFIG, cfg.CLASS_NAMES,
         batch_size=1, dist=False, workers=0, logger=logger, training=True)
+    original_backend = cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False)
+    shared_reader = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('SHARED_POINT_ENCODER', False)
+    backend_validation = None
+    reference_state = None
+    if original_backend:
+        sys.path.insert(0, str(ROOT / 'tools/research'))
+        from check_diffusion_hgsfusion_backend import assert_backend_matches, BASELINE
+        backend_validation = assert_backend_matches(cfg)
+        # Building the original detector first also checks that adding diffusion
+        # leaves all other parameter names, shapes and random initial values equal.
+        rng = torch.get_rng_state()
+        reference_cfg = cfg_from_yaml_file(str(BASELINE), EasyDict())
+        reference = build_network(reference_cfg.MODEL, len(cfg.CLASS_NAMES), dataset)
+        reference_state = {k:v.detach().cpu().clone() for k,v in reference.state_dict().items()}
+        del reference
+        torch.set_rng_state(rng)
     model = build_network(cfg.MODEL, len(cfg.CLASS_NAMES), dataset).cuda().train()
+    if reference_state is not None:
+        state = {k:v for k,v in model.state_dict().items()
+                 if not k.startswith('fusion_vfe.online_diffusion.')}
+        if shared_reader:
+            state = {k:v for k,v in state.items() if not k.startswith('fusion_vfe.RadarVFE.reader.')}
+            reference_state = {k:v for k,v in reference_state.items()
+                               if not k.startswith('fusion_vfe.RadarVFE.reader.')}
+        assert state.keys() == reference_state.keys()
+        assert all(v.shape == reference_state[k].shape for k,v in state.items())
+        if not shared_reader:
+            assert all(torch.equal(v.detach().cpu(), reference_state[k]) for k,v in state.items())
+        backend_validation['original_backend_state_keys_shapes_equal'] = True
+        backend_validation['original_backend_initial_values_equal'] = not shared_reader
+        del reference_state, state
     generator = model.fusion_vfe.online_diffusion
     assert generator.use_image_attention
     optimizer = build_optimizer(model, cfg.OPTIMIZATION)
@@ -61,6 +91,16 @@ def main():
         optimizer=cfg.OPTIMIZATION.OPTIMIZER,
         optimizer_coverage_complete=True, optimizer_parameters_unique=True,
         parent_parameters_in_optimizer=['denoiser.level_embedding', 'denoiser.image_gain'], train=[])
+    if backend_validation is not None:
+        report['backend_validation'] = backend_validation
+    generated_points = []
+    def retain_point_gradient(module, inputs, output):
+        generated_points.clear()
+        points = output['points']
+        points.retain_grad()
+        generated_points.append(points)
+    hook = generator.register_forward_hook(retain_point_gradient) if original_backend else None
+    visual_nonzero_seen = False
     for index, batch in enumerate(loader):
         load_data_to_gpu(batch)
         scheduler.step(index)
@@ -78,9 +118,35 @@ def main():
             image_projection=generator.denoiser.image_projection,
             radar_condition=generator.base.condition,
             camera_channel_reduce=model.fusion_vfe.ImageVFE.ffn.channel_reduce)
+        if original_backend:
+            assert ('reader_quality_loss' in metrics) == bool(shared_reader)
+            assert model.fusion_vfe.use_radar_occupancy and model.use_occupancy_loss
+            assert model.fusion_vfe.image_bev_projector is None
+            assert model.fusion_vfe.RadarVFE.reader.__class__.__name__ == (
+                'SourceAwarePillarFeatureNet' if shared_reader else 'DynamicPillarFeatureNet')
+            assert model.fusion_after_bev.__class__.__name__ == 'FusionAfterBEVSEDirect'
+            assert metrics['loss_occ'] > 0
+            modules['original_occupancy'] = model.fusion_vfe.radar_occupancy
+            modules['original_se_fusion'] = model.fusion_after_bev
+            if shared_reader:
+                modules['shared_reader'] = model.fusion_vfe.RadarVFE.reader.shared_encoder
+                modules['reader_quality_head'] = model.fusion_vfe.RadarVFE.reader.reliability
+            points = generated_points[0]
+            virtual = (points[:,-2]<.5) & (points[:,-1]>.5)
+            foreground = (points[:,-2]<.5) & (points[:,-1]<.5)
+            assert foreground.any() and virtual.any()
+            grad = points.grad[virtual,1:4]
+            assert torch.isfinite(grad).all() and grad.norm() > 0
         gradients = {name:gradient_stats(module) for name,module in modules.items()}
-        assert all(row['finite'] and row['missing'] == 0 and row['norm'] > 0
-                   for row in gradients.values()), gradients
+        assert all(row['finite'] and row['missing'] == 0 for row in gradients.values()), gradients
+        visual_names = {'query','key','value','image_projection'}
+        available = metrics.get('diffusion_image_context_available', 0) > 0
+        for name, row in gradients.items():
+            # IMAGE_DROPOUT deliberately gives the image attention zero gradient.
+            # Keep the configured dropout, and require nonzero gradients when available.
+            if name not in visual_names or available:
+                assert row['norm'] > 0, (name, row, metrics)
+        visual_nonzero_seen |= all(gradients[name]['norm'] > 0 for name in visual_names)
         parent_updates = {}
         if args.step_optimizer:
             tracked = {name:getattr(generator.denoiser, name) for name in ('level_embedding', 'image_gain')}
@@ -88,18 +154,27 @@ def main():
             torch.nn.utils.clip_grad_norm_(optimized, cfg.OPTIMIZATION.GRAD_NORM_CLIP)
             scaler.step(optimizer)
             parent_updates = {name:not torch.equal(before[name], p.detach()) for name,p in tracked.items()}
-            assert all(parent_updates.values()), parent_updates
+            if available:
+                assert all(parent_updates.values()), parent_updates
             report['weight_updates'] += 1
         report['train'].append(dict(frame=str(batch['frame_id'][0]), loss=float(loss.detach()),
             parent_parameters_updated=parent_updates,
             gradients=gradients, peak_memory_mb=torch.cuda.max_memory_allocated()/2**20,
             diffusion={k:v for k,v in metrics.items() if k.startswith('diffusion_')}))
+        if original_backend:
+            report['train'][-1].update(loss_occ=float(metrics['loss_occ']),
+                foreground_points=int(foreground.sum()), generated_points=int(virtual.sum()),
+                detection_gradient_to_generated_xyz=float(grad.norm()))
         scaler.update()
-        print(f'AMP backward {index+1}: loss={float(loss.detach()):.4f}, Q/K/V finite and nonzero', flush=True)
+        print(f'AMP backward {index+1}: loss={float(loss.detach()):.4f}, visual_context={available}, gradients finite', flush=True)
         del result, loss, batch
         if index == 1:
             break
+    assert visual_nonzero_seen, 'Smoke sampled no active visual context'
     model.zero_grad(set_to_none=True)
+    if hook is not None:
+        hook.remove()
+        generated_points.clear()
     model.eval()
     _, val_loader, _ = build_dataloader(copy.deepcopy(cfg.DATA_CONFIG), cfg.CLASS_NAMES,
         batch_size=1, dist=False, workers=0, logger=logger, training=False)

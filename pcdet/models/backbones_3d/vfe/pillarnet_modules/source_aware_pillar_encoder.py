@@ -1,7 +1,7 @@
 """Separate measured radar evidence from generated surface hypotheses.
 
-Both point types occupy one union of pillar coordinates, but use independent
-point encoders and pooling. Only the fused 32-channel (configurable) pillars
+Point types occupy one union of pillar coordinates, with configurable shared
+or independent point encoding and separate pooling. Only the fused pillars
 enter the existing spatial backbone. LiDAR-derived quality labels are optional
 training-only metadata, never point features or inference inputs.
 """
@@ -16,8 +16,10 @@ from torch.nn import functional as F
 class SourceAwarePillarFeatureNet(nn.Module):
     REAL_FEATURES = 10
     GENERATED_FEATURES = 29
+    SHARED_FEATURES = 31  # generated-layout evidence plus the original two type bits
 
-    def __init__(self, num_filters, pillar_size, pc_range, gate_init=0.1, quality_config=None):
+    def __init__(self, num_filters, pillar_size, pc_range, gate_init=0.1, quality_config=None,
+                 shared_point_encoder=False, generated_pooling='weighted_mean', include_foreground=False):
         super().__init__()
         if not num_filters or not 0 < gate_init < 1:
             raise ValueError('num_filters must be nonempty and 0 < gate_init < 1')
@@ -29,8 +31,18 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.register_buffer('attribute_scale', torch.tensor([20., 10., 10., 4.]))
         self.register_buffer('center_scale', torch.tensor(
             [pillar_size, pillar_size, pc_range[5] - pc_range[2]]))
-        self.real_encoder = self._encoder(self.REAL_FEATURES, num_filters)
-        self.generated_encoder = self._encoder(self.GENERATED_FEATURES, num_filters)
+        self.shared_point_encoder = bool(shared_point_encoder)
+        self.generated_pooling = generated_pooling
+        self.include_foreground = bool(include_foreground)
+        if generated_pooling not in ('weighted_mean', 'weighted_max'):
+            raise ValueError('GENERATED_POOLING must be weighted_mean or weighted_max')
+        if self.include_foreground and not self.shared_point_encoder:
+            raise ValueError('Foreground semantic inputs require SHARED_POINT_ENCODER=True')
+        if self.shared_point_encoder:
+            self.shared_encoder = self._encoder(self.SHARED_FEATURES, num_filters)
+        else:
+            self.real_encoder = self._encoder(self.REAL_FEATURES, num_filters)
+            self.generated_encoder = self._encoder(self.GENERATED_FEATURES, num_filters)
         self.out_channels = int(num_filters[-1])
         quality_config = quality_config or {}
         self.quality_enabled = bool(quality_config.get('ENABLED', False))
@@ -74,7 +86,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         for frame_logits, points, meta in zip(logits.split(lengths), points_list, groups):
             direct_loss = weak_loss = surface_loss = frame_logits.sum() * 0
             if len(frame_logits):
-                xyz = points[points[:, -2] <= 0.5, :3]
+                xyz = points[~self._measured_mask(points), :3]
                 valid = (torch.isfinite(xyz).all(1) & (xyz >= self.pc_range[:3]).all(1) &
                          (xyz < self.pc_range[3:]).all(1))
                 required = ('quality_direct_error', 'quality_direct_weight', 'quality_weak_error',
@@ -179,10 +191,40 @@ class SourceAwarePillarFeatureNet(nn.Module):
         center_z = ((self.pc_range[2] + self.pc_range[5]) / 2).expand(len(xyz), 1)
         return (xyz - torch.cat((centers_xy, center_z), dim=1)) / self.center_scale
 
+    def _measured_mask(self, points):
+        raw = points[:, -2] > 0.5
+        foreground = (points[:, -2] <= 0.5) & (points[:, -1] <= 0.5)
+        return raw | foreground if self.include_foreground else raw
+
+    def _shared_measured_input(self, points, basic):
+        """Use the same physical slots for measured and generated evidence.
+
+        Raw semantic placeholders are not class predictions. Foreground copies
+        carry their original eight semantic channels; neither teacher errors nor
+        quality targets enter this feature vector.
+        """
+        features = basic.new_zeros((len(points), self.SHARED_FEATURES))
+        features[:, :3] = basic[:, :3]                     # XYZ
+        features[:, 3:6] = basic[:, 7:10]                 # center offset
+        features[:, 11] = 1                              # measured geometry
+        features[:, 12:16] = basic[:, 3:7]                # native/source attributes
+        features[:, 16:18] = basic[:, 4:6]                # measured Doppler pair
+        features[:, 18] = 1                              # measured, not a projection prior
+        foreground = (points[:, -2] <= .5) & (points[:, -1] <= .5)
+        features[foreground, 19:27] = points[foreground, 7:15]
+        features[foreground, 27] = 1                     # categorical foreground evidence
+        features[:, 29:31] = points[:, -2:]
+        return features.clamp(-5, 5)
+
+    def _shared_generated_input(self, features):
+        flags = features.new_zeros((len(features), 2))
+        flags[:, 1] = 1
+        return torch.cat((features, flags), dim=1)
+
     def _frame_features(self, points, meta):
         if points.ndim != 2 or points.shape[1] != 17:
             raise ValueError('Source-aware VoD reader expects 17 point columns without batch index')
-        real = points[:, -2] > 0.5
+        real = self._measured_mask(points)
         virtual_xyz = points[~real, :3]
         if len(virtual_xyz):
             if meta is None or len(meta['generated_xyz']) != len(virtual_xyz):
@@ -197,6 +239,8 @@ class SourceAwarePillarFeatureNet(nn.Module):
         real_features = torch.cat((real_points[:, :3] / self.xyz_scale,
                                    real_points[:, 3:7] / self.attribute_scale,
                                    self._center_offsets(real_points[:, :3])), dim=1).clamp(-5, 5)
+        if self.shared_point_encoder:
+            real_features = self._shared_measured_input(real_points, real_features)
         generated_points = points[valid & ~real]
         if not len(generated_points):
             empty = points.new_empty(0)
@@ -252,8 +296,13 @@ class SourceAwarePillarFeatureNet(nn.Module):
                                occupied % width), dim=1).int()
         count = len(occupied)
         real_index, generated_index = point_to_pillar[real_mask], point_to_pillar[~real_mask]
-        real_encoded = self.real_encoder(real_input)
-        generated_encoded = self.generated_encoder(generated_input)
+        if self.shared_point_encoder:
+            encoded = self.shared_encoder(torch.cat((real_input,
+                self._shared_generated_input(generated_input)), dim=0))
+            real_encoded, generated_encoded = encoded.split([len(real_input), len(generated_input)])
+        else:
+            real_encoded = self.real_encoder(real_input)
+            generated_encoded = self.generated_encoder(generated_input)
         real_features = xyz.new_zeros((count, self.out_channels)).scatter_reduce(
             0, real_index[:, None].expand_as(real_encoded), real_encoded,
             reduce='amax', include_self=True)
@@ -273,8 +322,14 @@ class SourceAwarePillarFeatureNet(nn.Module):
             confidence = self.reliability(generated_encoded).squeeze(1).sigmoid() * geometry
         weights = confidence * inverse_source_count
         mass = xyz.new_zeros(count).index_add(0, generated_index, weights)
-        generated_features = xyz.new_zeros((count, self.out_channels)).index_add(
-            0, generated_index, generated_encoded * weights[:, None]) / mass.clamp_min(1)[:, None]
+        weighted_generated = generated_encoded * weights[:, None]
+        if self.generated_pooling == 'weighted_max':
+            generated_features = xyz.new_zeros((count, self.out_channels)).scatter_reduce(
+                0, generated_index[:, None].expand_as(weighted_generated), weighted_generated,
+                reduce='amax', include_self=True)
+        else:
+            generated_features = xyz.new_zeros((count, self.out_channels)).index_add(
+                0, generated_index, weighted_generated) / mass.clamp_min(1)[:, None]
         real_present, generated_present = real_count > 0, generated_count > 0
         gate_input = torch.cat((real_features, generated_features,
                                 real_present[:, None], generated_present[:, None],
@@ -287,6 +342,8 @@ class SourceAwarePillarFeatureNet(nn.Module):
             self.metrics = {
                 'pillar_real_points': int(real_mask.sum()),
                 'pillar_generated_points': int((~real_mask).sum()),
+                'pillar_foreground_points': sum(int(((p[:, -2] <= .5) & (p[:, -1] <= .5)).sum())
+                                               for p in points_list) if self.include_foreground else 0,
                 'pillar_real_cells': int(real_present.sum()),
                 'pillar_generated_cells': int(generated_present.sum()),
                 'pillar_generated_only_cells': int((~real_present & generated_present).sum()),

@@ -122,6 +122,30 @@ class VODDataset(DatasetTemplate):
         
         return virtual_points, gt_real_points
 
+    def get_online_input_points(self, idx):
+        """Raw radar, optionally with the same semantic copies as original RHGM.
+
+        Only cached real_points are appended. Cached virtual_points never enter
+        the online detector; OnlineRadarDiffusion supplies every generated point.
+        """
+        raw = self.get_lidar(idx)
+        if not self.dataset_cfg.get('ONLINE_FOREGROUND_FROM_RHGM', False):
+            points = np.ones((len(raw), 17), dtype=np.float32)
+            points[:, :7] = raw
+            return points
+        if self.no_dup:
+            raise ValueError('ONLINE_FOREGROUND_FROM_RHGM requires original NO_DUP=False')
+        _, foreground = self.get_virtual_point(idx)
+        if foreground.ndim != 2 or foreground.shape[1] != 15:
+            raise ValueError('Expected RHGM foreground XYZ + 4 attributes + 8 semantic columns')
+        # Match the original offline raw/foreground layout and precision before
+        # applying the existing FOV filter and joint image/world augmentations.
+        points = np.ones((len(raw) + len(foreground), 17), dtype=raw.dtype)
+        points[:len(raw), :7] = raw
+        points[len(raw):, :15] = foreground
+        points[len(raw):, -2:] = 0  # foreground measured radar, not generated
+        return points
+
     def get_image(self, idx):
         """
         Loads image for a sample
@@ -540,11 +564,7 @@ class VODDataset(DatasetTemplate):
 
         if "points" in get_item_list:
             if self.online_diffusion:
-                real_points = self.get_lidar(sample_idx).astype(np.float32)
-                points = np.zeros((len(real_points), 17), dtype=np.float32)
-                points[:, :7] = real_points
-                points[:, 7:15] = 1  # same raw-radar label slots as the RHGM detector input
-                points[:, -2:] = 1  # real radar; online generator appends virtual points
+                points = self.get_online_input_points(sample_idx)
             elif self.use_virtual_points:
                 virtual_points, gt_real_points = self.get_virtual_point(sample_idx) # xyz_3 + feat_4 + label_8
                 # virtual_points = np.concatenate([virtual_points[:, :3], virtual_points[:, -4:], virtual_points[:, 3:11]], axis=1)

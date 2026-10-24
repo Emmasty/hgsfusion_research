@@ -45,7 +45,14 @@ cfg_from_yaml_file(sys.argv[1], cfg)
 assert cfg.DATA_CONFIG.PILOT_TRAIN_FRAMES == cfg.DATA_CONFIG.PILOT_VAL_FRAMES == 0
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == 'reachable6'
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
-assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
+backend_contract = None
+if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
+    sys.path.insert(0, str(Path('tools/research').resolve()))
+    from check_diffusion_hgsfusion_backend import assert_backend_matches, check_foreground_files
+    backend_contract = assert_backend_matches(cfg)
+    backend_contract['foreground_cache_counts'] = check_foreground_files(cfg)
+else:
+    assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
 surface = cfg.MODEL.FusionVFE.OnlineDiffusion.get('SURFACE_SUPERVISION', {})
 attention = cfg.MODEL.FusionVFE.OnlineDiffusion.get('IMAGE_CROSS_ATTENTION', {})
 if attention.get('ENABLED', False):
@@ -92,6 +99,20 @@ if surface.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_quality_full.sh'))
 if attention.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_cross_attention_full.sh'))
+if backend_contract is not None:
+    files.extend(Path(path) for path in [
+        'tools/research/run_diffusion_hgsfusion_backend_full.sh',
+        'tools/research/run_diffusion_shared_reader_full.sh',
+        'tools/research/check_diffusion_hgsfusion_backend.py',
+        'tools/cfgs/hgsfusion/hgsfusion_vod.yaml',
+        'tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_surface_cross_attention.yaml',
+        'pcdet/models/backbones_3d/vfe/pillarnet_modules/dynamic_pillar_encoder.py',
+        'pcdet/models/backbones_3d/vfe/radar_occupancy_2d_v2.py',
+        'pcdet/models/fusion/fusion_after_bev_se_direct.py',
+        'pcdet/ops/pillar_ops/pillar_utils.py',
+        'pcdet/ops/pillar_ops/pillar_modules.py',
+        'pcdet/ops/pillar_ops/group_utils.py',
+        'pcdet/ops/pillar_ops/scatter_utils.py'])
 hashes = {}
 for source in files:
     target = output / 'source_snapshot' / source
@@ -103,6 +124,8 @@ metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
     full_info_counts=counts, source_sha256=hashes,
     initial_weights={str(path):hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in (initial, image_initial)})
+if backend_contract is not None:
+    metadata['backend_contract'] = backend_contract
 (output / 'run_manifest.json').write_text(json.dumps(metadata, indent=2))
 print(f'Full-data training prepared: {counts}; output: {output}', flush=True)
 PY

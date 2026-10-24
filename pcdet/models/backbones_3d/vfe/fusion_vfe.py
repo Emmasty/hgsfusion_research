@@ -42,8 +42,15 @@ class FusionVFE(nn.Module):
                 self.model_cfg.ImageBEVProjector, point_cloud_range, voxel_size)
         self.online_diffusion = None
         if self.model_cfg.get('OnlineDiffusion', None) is not None:
-            self.online_diffusion = OnlineRadarDiffusion(
-                self.model_cfg.OnlineDiffusion, point_cloud_range)
+            if self.model_cfg.OnlineDiffusion.get('PRESERVE_DETECTOR_RNG', False):
+                # CPU-only construction: adding a densifier must not change the
+                # random initialization of the original occupancy/fusion/head.
+                with torch.random.fork_rng(devices=[]):
+                    self.online_diffusion = OnlineRadarDiffusion(
+                        self.model_cfg.OnlineDiffusion, point_cloud_range)
+            else:
+                self.online_diffusion = OnlineRadarDiffusion(
+                    self.model_cfg.OnlineDiffusion, point_cloud_range)
         if self.online_diffusion is not None and self.online_diffusion.use_image_attention:
             if ImageVFE.use_depth:
                 raise ValueError('Diffusion image cross-attention currently requires ImageVFE.USE_DEPTH=False')

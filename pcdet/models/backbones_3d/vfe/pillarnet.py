@@ -35,7 +35,10 @@ class PillarNet(nn.Module):
                 pillar_size=model_cfg.READER.PILLAR_SIZE,
                 pc_range=model_cfg.READER.PC_RANGE,
                 gate_init=model_cfg.READER.get('GENERATED_GATE_INIT', 0.1),
-                quality_config=model_cfg.READER.get('GEOMETRY_QUALITY', None))
+                quality_config=model_cfg.READER.get('GEOMETRY_QUALITY', None),
+                shared_point_encoder=model_cfg.READER.get('SHARED_POINT_ENCODER', False),
+                generated_pooling=model_cfg.READER.get('GENERATED_POOLING', 'weighted_mean'),
+                include_foreground=model_cfg.READER.get('INCLUDE_FOREGROUND', False))
             return
         self.reader = DynamicPillarFeatureNet(
             num_input_features=model_cfg.READER.NUM_INPUT_FEATURES,
