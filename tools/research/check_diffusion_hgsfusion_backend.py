@@ -23,12 +23,22 @@ def assert_backend_matches(cfg):
     online = backend.FusionVFE.pop('OnlineDiffusion')
     reader = backend.FusionVFE.RadarBackbone.READER
     shared = reader.get('SHARED_POINT_ENCODER', False)
+    image_depth = bool(backend.FusionVFE.ImageVFE.USE_DEPTH)
     if shared:
         assert reader.ENCODING_TYPE == 'source_aware' and reader.INCLUDE_FOREGROUND
         assert reader.GENERATED_POOLING == 'weighted_max'
         assert reader.GEOMETRY_QUALITY.ENABLED and online.EXPORT_QUALITY_TARGETS
         assert backend.FusionVFE.RadarBackbone.pop('REAL_POINTS_ONLY') is False
         backend.FusionVFE.RadarBackbone.READER = copy.deepcopy(baseline.MODEL.FusionVFE.RadarBackbone.READER)
+    if image_depth:
+        image = backend.FusionVFE.ImageVFE
+        assert image.FFN.pop('DEPTH_TARGET_SOURCE') == 'diffusion_depth_map'
+        assert image.FFN.pop('DEFER_FRUSTUM')
+        assert image.FFN.LOSS.ARGS.pop('sparse_valid_only')
+        assert image.F2V.pop('FACTORIZED_DEPTH') and image.F2V.pop('IMAGE_FLIP_AWARE')
+        assert image.F2V.pop('DEPTH_CHANNEL_CHUNK') == 16
+        assert not image.FFN.get('USE_LIDAR_DEPTH', False)
+        image.USE_DEPTH = False
     assert backend == baseline.MODEL, 'Detector config differs from original HGSFusion'
     assert cfg.CLASS_NAMES == baseline.CLASS_NAMES
     data = copy.deepcopy(cfg.DATA_CONFIG)
@@ -44,13 +54,33 @@ def assert_backend_matches(cfg):
     retained = copy.deepcopy(online)
     retained.pop('PRESERVE_DETECTOR_RNG')
     retained.EXPORT_QUALITY_TARGETS = True
+    reference = retained.pop('REFERENCE_DEPTH_SUPERVISION', {})
+    if reference:
+        assert reference == dict(ENABLED=True, WEIGHT=.1, BETA=.5)
+        assert retained.TRAIN_CONDITION_ENCODER and retained.X0_TARGET == 'lidar_depth_residual'
+    initialization = retained.pop('INITIALIZATION', 'checkpoint')
+    assert initialization in ('random', 'checkpoint')
+    if initialization == 'random':
+        assert not retained.get('CHECKPOINT')
+        assert retained.TRAIN_CONDITION_ENCODER and retained.X0_TARGET == 'lidar_depth_residual'
+        # Explicitly preserve the five sampling settings consumed by the old
+        # frontend, without opening or depending on the pilot checkpoint.
+        assert retained.pop('CANDIDATE_CONFIG') == dict(
+            SEED=42, SIGMA_RANGE_M=.4, SIGMA_AZ_DEG=1., SIGMA_EL_DEG=.5, PATCH_SIZE=9)
+        retained.CHECKPOINT = previous.MODEL.FusionVFE.OnlineDiffusion.CHECKPOINT
     assert retained == previous.MODEL.FusionVFE.OnlineDiffusion, 'Diffusion frontend changed'
     optim = copy.deepcopy(cfg.OPTIMIZATION)
     assert optim.pop('USE_AMP') and optim.pop('LOSS_SCALE_FP16') == 128.
     assert optim == baseline.OPTIMIZATION, 'Optimizer/schedule differs from baseline'
-    return dict(original_model_config_equal=not shared,
-        original_backend_except_reader_config_equal=True,
+    return dict(original_model_config_equal=not shared and not image_depth,
+        original_backend_except_reader_config_equal=not image_depth,
+        original_backend_except_reader_and_image_depth_config_equal=True,
+        image_depth_supervision=image_depth,
+        reference_depth_supervision=bool(reference.get('ENABLED', False)),
         original_non_diffusion_data_config_equal=True,
+        diffusion_initialization=initialization,
+        diffusion_pilot_weights_loaded=initialization == 'checkpoint',
+        candidate_sampling_preserved=True,
         diffusion_frontend_preserved=True, foreground='original cached measured real_points only',
         reader='shared MLP/LayerNorm/weighted_max' if shared else 'DynamicPillarFeatureNet/split',
         occupancy='RadarOccupancy2DV2/ASPP/focal',

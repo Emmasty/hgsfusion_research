@@ -46,12 +46,19 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.out_channels = int(num_filters[-1])
         quality_config = quality_config or {}
         self.quality_enabled = bool(quality_config.get('ENABLED', False))
+        # Explicit opt-in keeps historical experiment configs reproducible.
+        self.quality_target_type = quality_config.get('TARGET_TYPE', 'hard')
+        self.quality_target_sigma = float(quality_config.get('TARGET_SIGMA_M', 0.5))
         self.quality_threshold = float(quality_config.get('DEPTH_TOLERANCE_M', 0.5))
         self.quality_loss_weight = float(quality_config.get('LOSS_WEIGHT', 0.1))
+        if self.quality_target_type not in ('hard', 'gaussian'):
+            raise ValueError('Quality TARGET_TYPE must be hard or gaussian')
+        if not math.isfinite(self.quality_target_sigma) or self.quality_target_sigma <= 0:
+            raise ValueError('Quality TARGET_SIGMA_M must be finite and positive')
         if self.quality_threshold <= 0 or self.quality_loss_weight <= 0:
             raise ValueError('Quality depth tolerance and loss weight must be positive')
         if self.quality_enabled:
-            # Independent geometry classifier. Neither its inputs nor its use
+            # Independent geometry quality head. Neither its inputs nor its use
             # in detection provide a gradient shortcut into the generator/head.
             self.reliability = nn.Sequential(
                 nn.Linear(self.GENERATED_FEATURES, self.out_channels), nn.ReLU(),
@@ -72,17 +79,26 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.metrics = {}
         self.quality_loss = None
 
+    def _quality_target(self, error):
+        """Detached camera-Z quality target; Gaussian width is measured in metres."""
+        error = error.detach().float()
+        if self.quality_target_type == 'gaussian':
+            return torch.exp(-0.5 * (error / self.quality_target_sigma).square())
+        return (error < self.quality_threshold).float()
+
     def _quality_supervision(self, logits, points_list, groups, lengths):
         """Frame-mean BCE: direct mass normalization + S1's weak count reduction.
 
-        Missing/ambiguous teachers are ignored, never negatives. Weak teachers
-        retain their confidence, support cap and successful-update warmup.
+        Missing teachers are ignored, never negatives. Continuous targets do
+        not discard valid surface teachers around a binary-label boundary.
+        Teacher confidence, support cap and successful-update warmup remain.
         """
         zero = logits.sum() * 0
         losses, direct_losses, weak_losses, surface_losses = [], [], [], []
         direct_count = weak_count = 0
         surface_count = 0
         positive = predicted = correct = brier = 0.
+        target_sum = target_squared_error = target_absolute_error = 0.
         for frame_logits, points, meta in zip(logits.split(lengths), points_list, groups):
             direct_loss = weak_loss = surface_loss = frame_logits.sum() * 0
             if len(frame_logits):
@@ -100,21 +116,27 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 weight = meta['quality_direct_weight'][valid].detach()
                 observed = weight > 0
                 if observed.any():
-                    label = (error[observed] < self.quality_threshold).float()
+                    label = self._quality_target(error[observed])
                     selected = frame_logits[observed]
                     w = weight[observed]
                     direct_loss = (F.binary_cross_entropy_with_logits(
                         selected, label, reduction='none') * w).sum() / w.sum().clamp_min(1e-6)
                     probability = selected.detach().sigmoid()
                     direct_count += len(label)
-                    positive += float(label.sum())
+                    # Error-within-tolerance fraction is a geometry diagnostic,
+                    # not a point filter or the continuous BCE target.
+                    binary_label = error[observed] < self.quality_threshold
+                    positive += float(binary_label.sum())
                     predicted += float(probability.sum())
-                    correct += float(((probability >= .5) == label.bool()).sum())
-                    brier += float((probability - label).square().sum())
+                    if self.quality_target_type == 'hard':
+                        correct += float(((probability >= .5) == binary_label).sum())
+                        brier += float((probability - binary_label.float()).square().sum())
+                    target_sum += float(label.sum())
+                    target_squared_error += float((probability - label).square().sum())
+                    target_absolute_error += float((probability - label).abs().sum())
                 weak_valid = meta['quality_weak_valid'][valid].detach()
                 if weak_valid.any():
-                    label = (meta['quality_weak_error'][valid][weak_valid].detach() <
-                             self.quality_threshold).float()
+                    label = self._quality_target(meta['quality_weak_error'][valid][weak_valid])
                     w = meta['quality_weak_weight'][valid][weak_valid].detach()
                     weak_count += int(weak_valid.sum())
                     weak_loss = (F.binary_cross_entropy_with_logits(
@@ -127,12 +149,14 @@ class SourceAwarePillarFeatureNet(nn.Module):
                             raise ValueError(f'Misaligned generated surface quality metadata: {key}')
                     error = meta['quality_surface_error'][valid].detach()
                     uncertainty = meta['quality_surface_uncertainty'][valid].detach()
-                    # Do not classify uncertain labels straddling the 0.5m boundary.
-                    clear = ((error + 2 * uncertainty < self.quality_threshold) |
-                             (error - 2 * uncertainty >= self.quality_threshold))
-                    surface_valid = meta['quality_surface_valid'][valid].detach() & clear
+                    surface_valid = meta['quality_surface_valid'][valid].detach()
+                    if self.quality_target_type == 'hard':
+                        # Legacy classifier ignores uncertain binary labels.
+                        clear = ((error + 2 * uncertainty < self.quality_threshold) |
+                                 (error - 2 * uncertainty >= self.quality_threshold))
+                        surface_valid = surface_valid & clear
                     if surface_valid.any():
-                        label = (error[surface_valid] < self.quality_threshold).float()
+                        label = self._quality_target(error[surface_valid])
                         w = meta['quality_surface_weight'][valid][surface_valid].detach()
                         surface_count += len(label)
                         surface_loss = float(meta['quality_surface_coefficient']) * (
@@ -149,7 +173,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         # Ensure every head parameter participates even on an empty DDP rank.
         self.quality_loss = self.quality_loss + sum(p.reshape(-1)[0] * 0
                                                    for p in self.reliability.parameters())
-        return {
+        metrics = {
             'reader_quality_loss': float(self.quality_loss.detach()),
             'reader_quality_direct_bce': float(torch.stack(direct_losses).mean().detach()) if losses else 0.,
             'reader_quality_weak_bce_weighted': float(torch.stack(weak_losses).mean().detach()) if losses else 0.,
@@ -159,9 +183,15 @@ class SourceAwarePillarFeatureNet(nn.Module):
             'reader_quality_surface_bce_weighted': float(torch.stack(surface_losses).mean().detach()) if losses else 0.,
             'reader_quality_positive_fraction': positive / max(direct_count, 1),
             'reader_quality_observed_mean': predicted / max(direct_count, 1),
-            'reader_quality_accuracy': correct / max(direct_count, 1),
-            'reader_quality_brier': brier / max(direct_count, 1),
+            # Unweighted direct-teacher diagnostics; losses keep teacher weights.
+            'reader_quality_target_mean': target_sum / max(direct_count, 1),
+            'reader_quality_target_mse': target_squared_error / max(direct_count, 1),
+            'reader_quality_target_mae': target_absolute_error / max(direct_count, 1),
         }
+        if self.quality_target_type == 'hard':
+            metrics.update(reader_quality_accuracy=correct / max(direct_count, 1),
+                           reader_quality_brier=brier / max(direct_count, 1))
+        return metrics
 
     def get_quality_loss(self):
         if not self.quality_enabled or self.quality_loss is None:

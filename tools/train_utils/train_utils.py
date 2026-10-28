@@ -223,15 +223,36 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                                     tb_dict['diffusion_supervised_union'], tb_dict['diffusion_weak_effective_mass'],
                                     tb_dict['diffusion_weak_coefficient'], tb_dict['diffusion_weak_aux_loss'])
                     if 'reader_quality_loss' in tb_dict:
+                        quality_metric = ('Brier', tb_dict['reader_quality_brier']) if (
+                            'reader_quality_brier' in tb_dict) else (
+                            'target MSE', tb_dict['reader_quality_target_mse'])
                         logger.info('Reader quality: loss %.5f (direct BCE %.4f, weighted weak BCE %.4f); '
-                                    'direct %d, weak %d, positive %.3f, predicted %.3f, Brier %.4f; '
+                                    'direct %d, weak %d, positive %.3f, predicted %.3f, %s %.4f; '
                                     'gate std %.4f, pure-generated %.4f, mixed %.4f',
                                     tb_dict['reader_quality_loss'], tb_dict['reader_quality_direct_bce'],
                                     tb_dict['reader_quality_weak_bce_weighted'],
                                     tb_dict['reader_quality_direct_count'], tb_dict['reader_quality_weak_count'],
                                     tb_dict['reader_quality_positive_fraction'], tb_dict['reader_quality_observed_mean'],
-                                    tb_dict['reader_quality_brier'], tb_dict['pillar_generated_gate_std'],
+                                    *quality_metric, tb_dict['pillar_generated_gate_std'],
                                     tb_dict['pillar_generated_only_gate_mean'], tb_dict['pillar_mixed_gate_mean'])
+                        if 'reader_quality_brier' not in tb_dict:
+                            logger.info('Reader continuous target: mean %.4f, MSE %.4f, MAE %.4f',
+                                        tb_dict['reader_quality_target_mean'], tb_dict['reader_quality_target_mse'],
+                                        tb_dict['reader_quality_target_mae'])
+                    if 'image_depth_valid_count' in tb_dict:
+                        logger.info('Image depth: loss %.4f; valid LiDAR cells %d (%.3f%%)',
+                                    tb_dict['loss_depth'], tb_dict['image_depth_valid_count'],
+                                    100 * tb_dict['image_depth_valid_fraction'])
+                    if 'diffusion_reference_loss' in tb_dict:
+                        logger.info('Reference depth: loss %.5f; direct/S1/surface MAE %.3f/%.3f/%.3fm; '
+                                    'positive-weight labels %d/%d/%d',
+                                    tb_dict['diffusion_reference_loss'],
+                                    tb_dict['diffusion_reference_direct_mae_m'],
+                                    tb_dict['diffusion_reference_weak_mae_m'],
+                                    tb_dict['diffusion_reference_surface_mae_m'],
+                                    tb_dict['diffusion_reference_direct_count'],
+                                    tb_dict['diffusion_reference_weak_count'],
+                                    tb_dict['diffusion_reference_surface_count'])
                     if 'diffusion_surface_matched' in tb_dict:
                         logger.info('LiDAR surface: eligible %d, accepted %d, positive-weight %d; '
                                     'mass %.2f, coefficient %.4f, loss %.5f; plane RMSE %.3fm, '

@@ -62,6 +62,18 @@ def main():
         del reference
         torch.set_rng_state(rng)
     model = build_network(cfg.MODEL, len(cfg.CLASS_NAMES), dataset).cuda().train()
+    # The real four-GPU entry converts this 1x1 ASPP pooling BN to SyncBN.
+    # A single-GPU, batch-one graph smoke cannot estimate its batch variance.
+    # Use running statistics only for that BN during this isolated check.
+    pooling_bn_eval = []
+    if model.fusion_vfe.ImageVFE.use_depth:
+        classifier = model.fusion_vfe.ImageVFE.ffn.ddn.model.classifier
+        for name, module in classifier.named_modules():
+            if type(module).__name__ == 'ASPPPooling':
+                for child_name, child in module.named_modules():
+                    if isinstance(child, torch.nn.BatchNorm2d):
+                        child.eval()
+                        pooling_bn_eval.append(f'{name}.{child_name}')
     if reference_state is not None:
         state = {k:v for k,v in model.state_dict().items()
                  if not k.startswith('fusion_vfe.online_diffusion.')}
@@ -88,6 +100,11 @@ def main():
     # full-training GradScaler adaptation.
     scaler = torch.cuda.amp.GradScaler(init_scale=128.)
     report = dict(config=args.cfg_file, amp_scale=128., weight_updates=0,
+        image_depth_supervision=model.fusion_vfe.ImageVFE.use_depth,
+        single_sample_pooling_bn_eval=pooling_bn_eval,
+        diffusion_initialization=generator.initialization_mode,
+        reference_depth_supervision=generator.reference_enabled,
+        diffusion_candidate_config=generator.candidate_cfg,
         optimizer=cfg.OPTIMIZATION.OPTIMIZER,
         optimizer_coverage_complete=True, optimizer_parameters_unique=True,
         parent_parameters_in_optimizer=['denoiser.level_embedding', 'denoiser.image_gain'], train=[])
@@ -118,6 +135,12 @@ def main():
             image_projection=generator.denoiser.image_projection,
             radar_condition=generator.base.condition,
             camera_channel_reduce=model.fusion_vfe.ImageVFE.ffn.channel_reduce)
+        if generator.reference_enabled:
+            modules['reference_depth_head'] = generator.base.depth_head
+            assert metrics['diffusion_reference_loss'] > 0
+        if model.fusion_vfe.ImageVFE.use_depth:
+            modules['image_depth_classifier'] = model.fusion_vfe.ImageVFE.ffn.ddn.model.classifier
+            assert metrics['loss_depth'] > 0 and metrics['image_depth_valid_count'] > 0
         if original_backend:
             assert ('reader_quality_loss' in metrics) == bool(shared_reader)
             assert model.fusion_vfe.use_radar_occupancy and model.use_occupancy_loss
@@ -131,6 +154,12 @@ def main():
             if shared_reader:
                 modules['shared_reader'] = model.fusion_vfe.RadarVFE.reader.shared_encoder
                 modules['reader_quality_head'] = model.fusion_vfe.RadarVFE.reader.reliability
+                if model.fusion_vfe.RadarVFE.reader.quality_target_type == 'gaussian':
+                    for key in ('reader_quality_target_mean', 'reader_quality_target_mse',
+                                'reader_quality_target_mae'):
+                        assert key in metrics and 0 <= metrics[key] <= 1, (key, metrics)
+                    assert 'reader_quality_accuracy' not in metrics
+                    assert 'reader_quality_brier' not in metrics
             points = generated_points[0]
             virtual = (points[:,-2]<.5) & (points[:,-1]>.5)
             foreground = (points[:,-2]<.5) & (points[:,-1]<.5)
@@ -165,6 +194,15 @@ def main():
             report['train'][-1].update(loss_occ=float(metrics['loss_occ']),
                 foreground_points=int(foreground.sum()), generated_points=int(virtual.sum()),
                 detection_gradient_to_generated_xyz=float(grad.norm()))
+            if shared_reader:
+                report['train'][-1]['reader_quality'] = {
+                    k:v for k,v in metrics.items() if k.startswith('reader_quality_')}
+                report['quality_target_config'] = dict(
+                    cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY)
+            if model.fusion_vfe.ImageVFE.use_depth:
+                report['train'][-1]['image_depth'] = dict(loss=float(metrics['loss_depth']),
+                    valid_count=metrics['image_depth_valid_count'],
+                    valid_fraction=metrics['image_depth_valid_fraction'])
         scaler.update()
         print(f'AMP backward {index+1}: loss={float(loss.detach()):.4f}, visual_context={available}, gradients finite', flush=True)
         del result, loss, batch

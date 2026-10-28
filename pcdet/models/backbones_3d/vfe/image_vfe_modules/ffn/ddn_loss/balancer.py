@@ -18,7 +18,7 @@ class Balancer(nn.Module):
         self.bg_weight = bg_weight
         self.downsample_factor = downsample_factor
 
-    def forward(self, loss, gt_boxes2d):
+    def forward(self, loss, gt_boxes2d, valid_mask=None):
         """
         Forward pass
         Args:
@@ -34,13 +34,16 @@ class Balancer(nn.Module):
                                              downsample_factor=self.downsample_factor,
                                              device=loss.device)
         bg_mask = ~fg_mask
+        if valid_mask is not None:
+            fg_mask = fg_mask & valid_mask
+            bg_mask = bg_mask & valid_mask
 
         # Compute balancing weights
         weights = self.fg_weight * fg_mask + self.bg_weight * bg_mask
-        num_pixels = fg_mask.sum() + bg_mask.sum()
+        num_pixels = (fg_mask.sum() + bg_mask.sum()).clamp_min(1)
 
         # Compute losses
-        loss *= weights
+        loss = loss * weights
         fg_loss = loss[fg_mask].sum() / num_pixels
         bg_loss = loss[bg_mask].sum() / num_pixels
 

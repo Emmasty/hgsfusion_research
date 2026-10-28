@@ -1,6 +1,6 @@
-# Current diffusion + shared MLP/LayerNorm Reader + original HGSFusion DSM/SE.
+# Scratch diffusion + LiDAR reference supervision + shared Reader + original image F2V/DSM/SE.
 # Three roles: raw radar, cached semantic foreground measurements, diffusion-generated points.
-# Generated features are weighted BEFORE max pooling; quality BCE and residual gates are retained.
+# Generated features are weighted BEFORE max pooling; continuous quality BCE and residual gates.
 CLASS_NAMES:
 - Car
 - Pedestrian
@@ -100,7 +100,13 @@ MODEL:
   FusionVFE:
     NAME: FusionVFE
     OnlineDiffusion:
-      CHECKPOINT: diffusion_debug01/checkpoints/depth_1d_proxy_4ep.pt
+      INITIALIZATION: random
+      CANDIDATE_CONFIG:
+        SEED: 42
+        SIGMA_RANGE_M: 0.4
+        SIGMA_AZ_DEG: 1.0
+        SIGMA_EL_DEG: 0.5
+        PATCH_SIZE: 9
       TRAIN_CONDITION_ENCODER: true
       IMAGE_CROSS_ATTENTION:
         ENABLED: true
@@ -121,6 +127,10 @@ MODEL:
       LIDAR_PIXEL_RADIUS: 2
       DEPTH_WEIGHT: 0.1
       DEPTH_LOSS_BETA: 0.5
+      REFERENCE_DEPTH_SUPERVISION:
+        ENABLED: true
+        WEIGHT: 0.1
+        BETA: 0.5
       WEAK_TEACHER: reachable6
       WEAK_WEIGHT: 0.25
       WEAK_WARMUP_STEPS: 100
@@ -213,6 +223,9 @@ MODEL:
         GENERATED_GATE_INIT: 0.1
         GEOMETRY_QUALITY:
           ENABLED: true
+          TARGET_TYPE: gaussian
+          TARGET_SIGMA_M: 0.5
+          # Binary diagnostics only when TARGET_TYPE=gaussian; no point filtering.
           DEPTH_TOLERANCE_M: 0.5
           LOSS_WEIGHT: 0.1
         USE_VIRTUAL_POINT: true

@@ -52,8 +52,6 @@ class FusionVFE(nn.Module):
                 self.online_diffusion = OnlineRadarDiffusion(
                     self.model_cfg.OnlineDiffusion, point_cloud_range)
         if self.online_diffusion is not None and self.online_diffusion.use_image_attention:
-            if ImageVFE.use_depth:
-                raise ValueError('Diffusion image cross-attention currently requires ImageVFE.USE_DEPTH=False')
             channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
             if self.online_diffusion.denoiser.image_channels != (channels,) * ImageVFE.feature_num:
                 raise ValueError('Diffusion IMAGE_CHANNELS must match ImageVFE reduced multi-scale features')

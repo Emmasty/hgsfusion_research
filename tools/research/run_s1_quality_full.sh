@@ -17,11 +17,13 @@ if [[ "$train_tag" == *'/'* || "$train_tag" == '.' || "$train_tag" == '..' ]]; t
     echo 'TRAIN_TAG must be a single directory name.' >&2
     exit 2
 fi
+# train.py sets start_epoch = epochs - num_epochs_to_eval; checkpoint selection
+# is inclusive (epoch >= start_epoch), so 25 - 10 evaluates epochs 15..25.
 train_command=("$train_python" -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4
     tools/train.py --launcher pytorch --cfg_file "$train_cfg" --extra_tag "$train_tag"
     --batch_size 4 --epochs 25 --workers "${TRAIN_WORKERS:-4}" --sync_bn --fix_random_seed
     --use_amp --wo_gpu_stat --ckpt_save_interval 1 --max_ckpt_save_num 30
-    --ckpt_save_time_interval 600 --num_epochs_to_eval 25)
+    --ckpt_save_time_interval 600 --num_epochs_to_eval 10)
 if [[ "${TRAIN_DRY_RUN:-0}" == 1 ]]; then
     printf 'CUDA_VISIBLE_DEVICES=%q OMP_NUM_THREADS=2 ' "$train_gpus"
     printf '%q ' "${train_command[@]}"
@@ -56,16 +58,33 @@ else:
 surface = cfg.MODEL.FusionVFE.OnlineDiffusion.get('SURFACE_SUPERVISION', {})
 attention = cfg.MODEL.FusionVFE.OnlineDiffusion.get('IMAGE_CROSS_ATTENTION', {})
 if attention.get('ENABLED', False):
-    assert not cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH
+    image = cfg.MODEL.FusionVFE.ImageVFE
+    if image.USE_DEPTH:
+        assert image.FFN.DEPTH_TARGET_SOURCE == 'diffusion_depth_map'
+        assert image.FFN.LOSS.ARGS.sparse_valid_only
+        assert image.FFN.DEFER_FRUSTUM and image.F2V.FACTORIZED_DEPTH and image.F2V.IMAGE_FLIP_AWARE
     channels = cfg.MODEL.FusionVFE.ImageVFE.FFN.CHANNEL_REDUCE.out_channels
     levels = cfg.MODEL.FusionVFE.ImageVFE.F2V.FEATURE_NUM
     assert attention.IMAGE_CHANNELS == [channels] * levels
 if surface.get('ENABLED', False):
     assert cfg.DATA_CONFIG.get('LIDAR_SURFACE_SUPERVISION', False)
     assert surface.WEIGHT > 0 and surface.MIN_SUPPORT >= 3
-initial = Path(cfg.MODEL.FusionVFE.OnlineDiffusion.CHECKPOINT)
+online = cfg.MODEL.FusionVFE.OnlineDiffusion
+reference = online.get('REFERENCE_DEPTH_SUPERVISION', {})
+if reference.get('ENABLED', False):
+    assert online.TRAIN_CONDITION_ENCODER and online.X0_TARGET == 'lidar_depth_residual'
+    assert reference.WEIGHT > 0 and reference.BETA > 0
+diffusion_initialization = online.get('INITIALIZATION', 'checkpoint')
 image_initial = Path(cfg.MODEL.FusionVFE.ImageVFE.FFN.DDN.ARGS.pretrained_path)
-assert initial.is_file() and image_initial.is_file(), 'Missing initialization checkpoint'
+initial_paths = [image_initial]
+if diffusion_initialization == 'random':
+    assert not online.get('CHECKPOINT'), 'Random diffusion must not load a pilot checkpoint'
+    assert online.TRAIN_CONDITION_ENCODER and online.X0_TARGET == 'lidar_depth_residual'
+    assert 'CANDIDATE_CONFIG' in online
+else:
+    assert diffusion_initialization == 'checkpoint'
+    initial_paths.append(Path(online.CHECKPOINT))
+assert all(path.is_file() for path in initial_paths), 'Missing initialization checkpoint'
 assert Path(cfg.DATA_CONFIG.ONLINE_MASK_DIR).is_dir(), 'Missing image masks'
 assert Path(cfg.DATA_CONFIG.DATA_LIDAR_PATH).is_dir(), 'Missing training LiDAR'
 counts = {}
@@ -99,6 +118,17 @@ if surface.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_quality_full.sh'))
 if attention.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_cross_attention_full.sh'))
+# These modules also implement the image path when depth supervision is off.
+files.extend(Path(path) for path in [
+    'diffusion_online/image_depth_supervision.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/depth_ffn.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn/ddn_template.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn_loss/ddn_loss.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/ffn/ddn_loss/balancer.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/frustum_to_voxel_multi_scale.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/frustum_grid_generator.py',
+    'pcdet/models/backbones_3d/vfe/image_vfe_modules/f2v/sampler.py',
+    'pcdet/utils/transform_utils.py'])
 if backend_contract is not None:
     files.extend(Path(path) for path in [
         'tools/research/run_diffusion_hgsfusion_backend_full.sh',
@@ -120,10 +150,15 @@ for source in files:
     shutil.copy2(source, target)
     hashes[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
 metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
-    initialization='fresh detector + configured image/diffusion initial weights; fresh optimizer',
+    evaluation_start_epoch=15, evaluation_end_epoch=25,
+    initialization=f'fresh detector; image pretrained; diffusion {diffusion_initialization}; fresh optimizer',
+    diffusion_initialization=diffusion_initialization,
+    diffusion_candidate_config=dict(online.get('CANDIDATE_CONFIG', {})),
+    image_depth_supervision=bool(cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH),
+    reference_depth_supervision=dict(reference),
     full_info_counts=counts, source_sha256=hashes,
     initial_weights={str(path):hashlib.sha256(path.read_bytes()).hexdigest()
-                     for path in (initial, image_initial)})
+                     for path in initial_paths})
 if backend_contract is not None:
     metadata['backend_contract'] = backend_contract
 (output / 'run_manifest.json').write_text(json.dumps(metadata, indent=2))

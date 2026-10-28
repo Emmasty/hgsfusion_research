@@ -28,7 +28,19 @@ class BackendTests(unittest.TestCase):
         result=assert_backend_matches(cfg)
         self.assertFalse(result['original_model_config_equal'])
         self.assertTrue(result['original_backend_except_reader_config_equal'])
+        self.assertTrue(result['original_backend_except_reader_and_image_depth_config_equal'])
+        self.assertFalse(result['image_depth_supervision'])
         self.assertTrue(result['reader_quality_loss'])
+        # Historical image-depth runs remain a supported, explicit exception.
+        depth_cfg = copy.deepcopy(cfg)
+        image = depth_cfg.MODEL.FusionVFE.ImageVFE
+        image.USE_DEPTH = True
+        image.FFN.update(DEPTH_TARGET_SOURCE='diffusion_depth_map', DEFER_FRUSTUM=True)
+        image.FFN.LOSS.ARGS.sparse_valid_only = True
+        image.F2V.update(FACTORIZED_DEPTH=True, DEPTH_CHANNEL_CHUNK=16, IMAGE_FLIP_AWARE=True)
+        depth_result = assert_backend_matches(depth_cfg)
+        self.assertFalse(depth_result['original_backend_except_reader_config_equal'])
+        self.assertTrue(depth_result['image_depth_supervision'])
         cfg.MODEL.FUSION_AFTER_BEV.NAME='FusionAfterBEVAnchorGroups'
         with self.assertRaises(AssertionError):
             assert_backend_matches(cfg)

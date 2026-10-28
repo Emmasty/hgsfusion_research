@@ -5,6 +5,9 @@ import torch.nn.functional as F
 
 from . import ddn, ddn_loss
 from pcdet.models.model_utils.basic_block_2d import BasicBlock2D
+from diffusion_online.image_depth_supervision import (
+    sparse_image_depth_targets, image_boxes_to_feature_grid,
+)
 
 
 class DepthFFN(nn.Module):
@@ -23,6 +26,12 @@ class DepthFFN(nn.Module):
         self.downsample_factor = downsample_factor
         self.use_pooling = use_pooling
         self.use_depth = use_depth
+        self.depth_target_source = model_cfg.get('DEPTH_TARGET_SOURCE', 'depth_maps')
+        self.defer_frustum = bool(model_cfg.get('DEFER_FRUSTUM', False))
+        if self.depth_target_source not in ('depth_maps', 'diffusion_depth_map'):
+            raise ValueError('Unknown image DEPTH_TARGET_SOURCE')
+        if self.defer_frustum and (not use_depth or use_pooling):
+            raise ValueError('DEFER_FRUSTUM requires image depth and no pooling')
         self.feature_extract_layers = self.model_cfg.DDN.ARGS.get('feat_extract_layer', None)
         self.use_multi_scale_features = isinstance(self.feature_extract_layers, list)
 
@@ -50,7 +59,7 @@ class DepthFFN(nn.Module):
             self.channel_reduce = BasicBlock2D(**model_cfg.CHANNEL_REDUCE)
         self.ddn_loss = ddn_loss.__all__[model_cfg.LOSS.NAME](
             disc_cfg=self.disc_cfg,
-            downsample_factor=downsample_factor,
+            downsample_factor=1 if self.depth_target_source == 'diffusion_depth_map' else downsample_factor,
             **model_cfg.LOSS.ARGS
         )
         self.forward_ret_dict = {}
@@ -132,11 +141,17 @@ class DepthFFN(nn.Module):
             for idx, target_shape in enumerate(target_shapes):
                 image_features[idx] = image_features[idx] * F.interpolate(mask.unsqueeze(1), [*target_shape[-2:]])
 
+        # Keep the same 2D evidence available to diffusion cross-attention,
+        # independently of whether image-to-voxel depth weighting is enabled.
+        batch_dict['features'] = image_features
         if self.use_pooling:
             batch_dict["features"] = image_features
             batch_dict["logits"] = ddn_result["logits"]
         elif self.use_depth:
-            if self.use_multi_scale_features:
+            if self.defer_frustum:
+                # F2V builds one scale's depth volume inside its checkpoint.
+                batch_dict['image_depth_logits'] = depth_logits
+            elif self.use_multi_scale_features:
                 frustum_features = []
                 for feature in image_features:
                     if feature.shape[-2:] == depth_logits.shape[-2:]:
@@ -160,8 +175,17 @@ class DepthFFN(nn.Module):
             
         if self.training:
             if self.use_depth:
-                self.forward_ret_dict["depth_maps"] = batch_dict["depth_maps"]
-                self.forward_ret_dict["gt_boxes2d"] = batch_dict["gt_boxes2d"]
+                if self.depth_target_source == 'diffusion_depth_map':
+                    if 'diffusion_depth_map' not in batch_dict:
+                        raise ValueError('Image depth supervision requires training LiDAR depth maps')
+                    self.forward_ret_dict['depth_maps'] = sparse_image_depth_targets(
+                        batch_dict['diffusion_depth_map'], depth_logits.shape[-2:], images.shape[-2:],
+                        batch_dict['image_shape'], batch_dict.get('flip_x'))
+                    self.forward_ret_dict['gt_boxes2d'] = image_boxes_to_feature_grid(
+                        batch_dict['gt_boxes2d'], depth_logits.shape[-2:], images.shape[-2:])
+                else:
+                    self.forward_ret_dict["depth_maps"] = batch_dict["depth_maps"]
+                    self.forward_ret_dict["gt_boxes2d"] = batch_dict["gt_boxes2d"]
                 self.forward_ret_dict["depth_logits"] = depth_logits
         return batch_dict
 
