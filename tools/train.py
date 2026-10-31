@@ -4,7 +4,7 @@ import datetime
 import glob
 import os
 from pathlib import Path
-from test import repeat_eval_ckpt
+from test import add_scalar_dict, repeat_eval_ckpt
 
 import torch
 import torch.nn as nn
@@ -16,6 +16,8 @@ from pcdet.models import build_network, model_fn_decorator
 from pcdet.utils import common_utils
 from train_utils.optimization import build_optimizer, build_scheduler
 from train_utils.train_utils import train_model
+from train_utils.epoch_eval import EpochEvaluator
+from eval_utils import eval_utils
 
 
 def parse_config():
@@ -42,7 +44,12 @@ def parse_config():
 
     parser.add_argument('--max_waiting_mins', type=int, default=0, help='max waiting minutes')
     parser.add_argument('--start_epoch', type=int, default=0, help='')
-    parser.add_argument('--num_epochs_to_eval', type=int, default=10, help='number of checkpoints to be evaluated')
+    parser.add_argument('--num_epochs_to_eval', type=int, default=10,
+                        help='legacy post-training checkpoint window, used only with --eval_start_epoch 0')
+    parser.add_argument('--eval_start_epoch', type=int, default=15,
+                        help='validate after each eligible epoch, starting at this 1-based epoch; 0 uses legacy post-training evaluation')
+    parser.add_argument('--eval_interval', type=int, default=1,
+                        help='epochs between validations, relative to eval_start_epoch')
     parser.add_argument('--save_to_file', action='store_true', default=True, help='')
     
     parser.add_argument('--use_tqdm_to_record', action='store_true', default=False, help='if True, the intermediate losses will not be logged to file, only tqdm will be used')
@@ -67,6 +74,8 @@ def parse_config():
 
     if args.fp32_offload and args.use_amp:
         parser.error('--fp32_offload requires FP32 training (disable --use_amp and OPTIMIZATION.USE_AMP)')
+    if args.eval_start_epoch < 0 or args.eval_interval < 1:
+        parser.error('--eval_start_epoch must be nonnegative and --eval_interval must be positive')
 
     return args, cfg
 
@@ -181,6 +190,14 @@ def main():
     logger.info('**********************Start training %s/%s(%s)**********************'
                 % (cfg.EXP_GROUP_PATH, cfg.TAG, args.extra_tag))
 
+    epoch_evaluator = None
+    if args.eval_start_epoch > 0:
+        epoch_evaluator = EpochEvaluator(cfg, args, output_dir, logger, dist_train, tb_log,
+            loader_factory=build_dataloader, evaluate=eval_utils.eval_one_epoch,
+            scalar_writer=add_scalar_dict)
+        logger.info('Validation runs after each %d epoch(s), starting after epoch %d; no repeated evaluation at training end',
+                    args.eval_interval, args.eval_start_epoch)
+
     train_model(
         model,
         optimizer,
@@ -207,7 +224,10 @@ def main():
         use_amp=args.use_amp,
         fp32_offload=args.fp32_offload,
         cfg=cfg,
-        scaler=scaler
+        scaler=scaler,
+        epoch_evaluator=epoch_evaluator,
+        eval_start_epoch=args.eval_start_epoch,
+        eval_interval=args.eval_interval
     )
 
     # Rank 0 writes the final checkpoint after the last backward collective.
@@ -220,6 +240,11 @@ def main():
 
     logger.info('**********************End training %s/%s(%s)**********************\n\n\n'
                 % (cfg.EXP_GROUP_PATH, cfg.TAG, args.extra_tag))
+
+    if epoch_evaluator is not None:
+        if tb_log is not None:
+            tb_log.close()
+        return
 
     logger.info('**********************Start evaluation %s/%s(%s)**********************' %
                 (cfg.EXP_GROUP_PATH, cfg.TAG, args.extra_tag))

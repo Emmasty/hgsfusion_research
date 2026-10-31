@@ -206,6 +206,23 @@ class VODDataset(DatasetTemplate):
         depth_map[~np.isfinite(depth_map)] = 0
         return depth_map
 
+    def get_diffusion_lidar_points(self, idx, image_shape):
+        """Unaugmented measured camera XYZ, training-only local point-set labels.
+
+        Keep subpixel measurements instead of retaining only a raster pixel's
+        nearest depth. Each sensor uses its own extrinsic calibration to reach
+        the common rectified camera frame.
+        """
+        root = Path(self.dataset_cfg.DATA_LIDAR_PATH) / 'training'
+        xyz = np.fromfile(root / 'velodyne' / (idx + '.bin'), dtype=np.float32).reshape(-1, 4)[:, :3]
+        calibration = calibration_kitti.Calibration(root / 'calib' / (idx + '.txt'))
+        camera = calibration.lidar_to_rect(xyz)
+        uv, depth = calibration.rect_to_img(camera)
+        h, w = image_shape
+        valid = (np.isfinite(camera).all(1) & np.isfinite(uv).all(1) & (depth > .1) &
+                 (uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h))
+        return camera[valid].astype(np.float32)
+
     def get_diffusion_mask_maps(self, idx, image_shape):
         if self.online_mask_dir is None:
             raise ValueError('ONLINE_DIFFUSION requires ONLINE_MASK_DIR')
@@ -616,7 +633,9 @@ class VODDataset(DatasetTemplate):
         if self.online_diffusion and self.training:
             # Added after augmentation: this map remains in the original camera view.
             # The online module projects through the inverse lidar_aug_matrix.
-            if self.dataset_cfg.get('LIDAR_SURFACE_SUPERVISION', False):
+            if self.dataset_cfg.get('LIDAR_POINT_SET_SUPERVISION', False):
+                data_dict['diffusion_lidar_points'] = self.get_diffusion_lidar_points(sample_idx, img_shape)
+            elif self.dataset_cfg.get('LIDAR_SURFACE_SUPERVISION', False):
                 depth, surface = self.get_diffusion_depth_map(sample_idx, img_shape, include_surface=True)
                 data_dict['diffusion_depth_map'] = depth
                 data_dict['diffusion_surface_points'] = surface

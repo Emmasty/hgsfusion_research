@@ -2,7 +2,7 @@
 
 The condition encoder can train from scratch on directly supervised LiDAR
 residuals. Legacy pilot initialization remains available for prior ablations.
-LiDAR is read only from training depth maps and never from inference inputs.
+LiDAR teachers (depth maps or raw XYZ patches) are training-only inputs.
 """
 
 import math
@@ -20,6 +20,10 @@ from diffusion_online.geometry import (
 from diffusion_online.lidar_teacher import local_depth_teacher, cap_support_mass
 from diffusion_online.surface_teacher import local_surface_teacher
 from diffusion_online.image_cross_attention import LocalImageDepthDenoiser
+from diffusion_online.point_set_diffusion import (
+    LocalImagePointSetDenoiser, group_candidates, sample_point_set, constrain_generated_points,
+)
+from diffusion_online.point_set_teacher import local_lidar_point_sets, point_set_geometry_loss
 
 
 class OnlineRadarDiffusion(nn.Module):
@@ -30,6 +34,15 @@ class OnlineRadarDiffusion(nn.Module):
             'INITIALIZATION', 'checkpoint' if checkpoint_path else 'random')
         self.train_condition_encoder = bool(config.get('TRAIN_CONDITION_ENCODER', False))
         self.x0_target = config.get('X0_TARGET', 'proxy')
+        self.use_point_set = self.x0_target == 'lidar_local_xyz_set'
+        self.point_set_cfg = config.get('LOCAL_POINT_SET', {})
+        self.xyz_scale_m = float(self.point_set_cfg.get('SCALE_M', 2.0))
+        self.set_weight = float(self.point_set_cfg.get('SET_WEIGHT', 0.1))
+        if (not math.isfinite(self.xyz_scale_m) or self.xyz_scale_m <= 0 or
+                not math.isfinite(self.set_weight) or self.set_weight <= 0):
+            raise ValueError('Local point-set scale and loss weight must be finite and positive')
+        if self.use_point_set and self.initialization_mode != 'random':
+            raise ValueError('Local XYZ point-set diffusion requires random initialization')
         checkpoint = None
         if self.initialization_mode == 'checkpoint':
             if not checkpoint_path:
@@ -43,7 +56,7 @@ class OnlineRadarDiffusion(nn.Module):
         elif self.initialization_mode == 'random':
             if checkpoint_path:
                 raise ValueError('Random initialization must not specify a diffusion CHECKPOINT')
-            if not self.train_condition_encoder or self.x0_target != 'lidar_depth_residual':
+            if not self.train_condition_encoder or self.x0_target not in ('lidar_depth_residual', 'lidar_local_xyz_set'):
                 raise ValueError('Random initialization requires trainable conditions and LiDAR x0')
             candidate = config.get('CANDIDATE_CONFIG', {})
             required = ('SEED', 'SIGMA_RANGE_M', 'SIGMA_AZ_DEG', 'SIGMA_EL_DEG', 'PATCH_SIZE')
@@ -69,8 +82,11 @@ class OnlineRadarDiffusion(nn.Module):
             self.denoiser.load_state_dict(checkpoint['denoiser'])
         attention_config = config.get('IMAGE_CROSS_ATTENTION', {})
         self.use_image_attention = bool(attention_config.get('ENABLED', False))
+        if self.use_point_set and not self.use_image_attention:
+            raise ValueError('Local point-set diffusion requires IMAGE_CROSS_ATTENTION.ENABLED=True')
         if self.use_image_attention:
-            denoiser = LocalImageDepthDenoiser(
+            denoiser_class = LocalImagePointSetDenoiser if self.use_point_set else LocalImageDepthDenoiser
+            denoiser = denoiser_class(
                 image_channels=attention_config.get('IMAGE_CHANNELS', [64, 64, 64, 64]),
                 hidden_dim=int(attention_config.get('HIDDEN_DIM', 64)),
                 num_heads=int(attention_config.get('NUM_HEADS', 4)),
@@ -137,20 +153,25 @@ class OnlineRadarDiffusion(nn.Module):
         if self.weak_weight < 0 or self.weak_warmup < 0:
             raise ValueError('Weak supervision weight/warmup must be nonnegative')
         if self.depth_loss_beta <= 0:
-            raise ValueError('DEPTH_LOSS_BETA must be positive (camera-Z meters)')
-        if self.export_quality_targets and self.x0_target != 'lidar_depth_residual':
-            raise ValueError('Quality targets require lidar_depth_residual supervision')
+            raise ValueError('DEPTH_LOSS_BETA must be positive (geometry distance in metres)')
+        if self.export_quality_targets and self.x0_target not in ('lidar_depth_residual', 'lidar_local_xyz_set'):
+            raise ValueError('Quality targets require LiDAR depth or local XYZ point-set supervision')
         if self.weak_teacher != 'none' and self.x0_target != 'lidar_depth_residual':
             raise ValueError('Weak LiDAR teachers require lidar_depth_residual')
-        if self.x0_target not in ('proxy', 'lidar_depth_residual'):
-            raise ValueError('X0_TARGET must be proxy or lidar_depth_residual')
-        if self.use_image_attention and self.x0_target != 'lidar_depth_residual':
+        if self.x0_target not in ('proxy', 'lidar_depth_residual', 'lidar_local_xyz_set'):
+            raise ValueError('X0_TARGET must be proxy, lidar_depth_residual or lidar_local_xyz_set')
+        if self.use_image_attention and self.x0_target not in ('lidar_depth_residual', 'lidar_local_xyz_set'):
             raise ValueError('Image cross-attention requires lidar_depth_residual supervision')
-        if self.train_condition_encoder and self.x0_target != 'lidar_depth_residual':
+        if self.train_condition_encoder and self.x0_target not in ('lidar_depth_residual', 'lidar_local_xyz_set'):
             raise ValueError('TRAIN_CONDITION_ENCODER requires X0_TARGET=lidar_depth_residual '
                              'so the proxy teacher target stays fixed in legacy experiments')
         if self.attribute_mode not in ('inherit', 'source_context'):
             raise ValueError('VIRTUAL_ATTRIBUTE_MODE must be inherit or source_context')
+        if self.use_point_set and (self.ray_constraints or self.reference_enabled or
+                                   self.surface_enabled or self.weak_teacher != 'none' or self.depth_weight != 0):
+            raise ValueError('Local point-set mode replaces ray, reference-depth and S1/surface teachers; disable them')
+        if self.use_point_set and not 2 <= self.samples_per_anchor <= 6:
+            raise ValueError('Local point-set mode requires 2..6 SAMPLES_PER_ANCHOR')
         if (min(self.samples_per_anchor, self.max_anchors, self.proposal_factor) < 1 or
                 min(self.max_residual_m, self.range_tolerance, self.max_depth_spread) <= 0 or
                 self.pixel_radius < 0 or min(self.steps_train, self.steps_eval) < 2 or
@@ -400,6 +421,126 @@ class OnlineRadarDiffusion(nn.Module):
                 x = clean
         return x * SCALE_M
 
+    def _point_set_frame(self, batch, batch_index, anchors, source, source_index, prior,
+                         prior_depth, condition, image_context, generator, noise_rng):
+        """XYZ branch at the existing densifier interface; the backend is shared."""
+        groups = group_candidates(source_index, self.samples_per_anchor)
+        offset = (prior - source) / self.xyz_scale_m
+        residual = sample_point_set(self.denoiser, self.schedule.alpha_bar, condition,
+            image_context, groups, offset, self.steps_train if self.training else self.steps_eval,
+            self.xyz_scale_m, self.max_residual_m, generator)
+        r2c = batch['trans_lidar_to_cam'][batch_index].float()
+        p2 = batch['trans_cam_to_img'][batch_index].float()
+        aug = batch['lidar_aug_matrix'][batch_index].float()
+        height, width = batch['images'].shape[-2:]
+        frame_shape = batch.get('image_shape', prior.new_tensor([[height, width]]).expand(batch['batch_size'], -1))[batch_index]
+        frame_height, frame_width = map(int, frame_shape)
+        generated, inside, fraction = constrain_generated_points(prior, residual, source, r2c, p2, aug,
+            self.point_range, (frame_height, frame_width), self.max_residual_m, self.range_tolerance)
+        augmented = (torch.cat((generated, torch.ones_like(generated[:, :1])), 1) @ aug.T)[:, :3]
+        # XYZ moves change the pixel. Recompute semantics/appearance metadata at
+        # the final location; the mask stays a soft input, never an acceptance test.
+        uv, camera_depth = self.project(generated, r2c, p2)
+        image_uv = uv.clone()
+        if 'flip_x' in batch and bool(batch['flip_x'][batch_index]):
+            image_uv[:, 0] = frame_width - 1 - image_uv[:, 0]
+        scores = batch['diffusion_mask_score_map'][batch_index]
+        classes = batch['diffusion_mask_class_map'][batch_index]
+        px = uv.round().long()
+        px[:, 0] = px[:, 0].clamp(0, scores.shape[1] - 1)
+        px[:, 1] = px[:, 1].clamp(0, scores.shape[0] - 1)
+        mask_score = scores[px[:, 1], px[:, 0]].float() / 255
+        mask_class = classes[px[:, 1], px[:, 0]].long()
+        patches = self.image_patches(batch['images'][batch_index], image_uv,
+                                     self.candidate_cfg['patch_size'], width, height)
+        saturated = ((patches >= 250).all(1) | (patches <= 5).all(1))
+        final_quality = 1 - saturated.float().mean((1, 2))
+        virtual = anchors.new_zeros((int(inside.sum()), 18))
+        virtual[:, 0] = batch_index
+        virtual[:, 1:4] = augmented[inside]
+        virtual[:, 4:8] = anchors[source_index[inside], 4:8]
+        doppler_confidence = virtual.new_ones(len(virtual))
+        if self.attribute_mode == 'source_context':
+            projected, doppler_confidence = project_doppler_context(source[inside], generated[inside],
+                anchors[source_index[inside], 4:8], self.doppler_max_angle, self.doppler_prior_confidence)
+            virtual[:, 4] = 0
+            virtual[:, 5:7] = projected
+        supported = mask_class[inside] > 0
+        virtual[supported, 8:16] = F.one_hot(mask_class[inside][supported] - 1, num_classes=8).float()
+        virtual[:, -1] = 1
+        _, ray = camera_rays(uv, r2c, p2)
+        meta = dict(anchor_xyz=anchors[:, 1:4], anchor_attributes=anchors[:, 4:8],
+            generated_xyz=augmented[inside], source_index=source_index[inside], image_uv=image_uv[inside],
+            offset_xyz=augmented[inside] - anchors[source_index[inside], 1:4],
+            xyz_residual=(generated - prior)[inside], depth_shift=(camera_depth - prior_depth)[inside],
+            prior_camera_depth=prior_depth[inside], ray_direction=ray[inside],
+            mask_score=mask_score[inside], image_quality=final_quality[inside],
+            geometry_score=torch.exp(-.5 * ((generated[inside].norm(dim=1) -
+                source[inside].norm(dim=1)) / self.range_tolerance).square()),
+            doppler_estimate=virtual[:, 5:7], doppler_confidence=doppler_confidence,
+            source_scan_id=anchors[source_index[inside], 7], target_scan_id=torch.zeros_like(doppler_confidence))
+        zero = generated.sum() * 0
+        noise_loss = set_loss = zero
+        matched_count = 0
+        self._frame_metrics.update(diffusion_point_set_sources=len(groups.sources),
+            diffusion_xyz_backtracked=int((inside & (fraction < 1)).sum()),
+            diffusion_xyz_displacement_m=float((generated - prior).norm(dim=1).detach().mean()))
+        if self.training:
+            records = batch.get('diffusion_lidar_points')
+            if records is None:
+                raise ValueError('Local point-set training requires DATA_CONFIG.LIDAR_POINT_SET_SUPERVISION=True')
+            camera = records[records[:, 0] == batch_index, 1:4].float()
+            cloud = (torch.cat((camera, torch.ones_like(camera[:, :1])), 1) @ torch.linalg.inv(r2c).T)[:, :3]
+            # The teacher uses the same final detection region, in the original
+            # radar frame. Neither sampled geometry nor image mask selects it.
+            cloud_aug = (torch.cat((cloud, torch.ones_like(cloud[:, :1])), 1) @ aug.T)[:, :3]
+            cloud = cloud[((cloud_aug >= self.point_range[:3]) & (cloud_aug < self.point_range[3:])).all(1)]
+            arguments = {key.lower(): value for key, value in self.point_set_cfg.items()
+                         if key not in ('SCALE_M', 'SET_WEIGHT')}
+            teacher = local_lidar_point_sets(cloud, prior, source, groups,
+                self.max_residual_m, self.range_tolerance, **arguments)
+            slot_valid = groups.valid & teacher['valid'][:, None]
+            point_valid = groups.unpack(slot_valid)
+            supervised_generated = point_valid & inside
+            matched_count = int(supervised_generated.sum())
+            if point_valid.any():
+                # A common timestep per source makes the group one diffusion
+                # state. The target matching is fixed before adding noise.
+                x0 = groups.unpack(teacher['target'] - groups.pack(prior)) / self.xyz_scale_m
+                times = torch.randint(len(self.schedule.alpha_bar), (len(groups.sources),),
+                                      device=prior.device, generator=noise_rng)
+                point_times = groups.unpack(times[:, None].expand_as(groups.valid))
+                alpha = self.schedule.alpha_bar[point_times, None]
+                noise = torch.randn(x0.shape, device=x0.device, generator=noise_rng)
+                predicted = self.denoiser(alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
+                    point_times.float() / (len(self.schedule.alpha_bar) - 1), condition,
+                    image_context, groups, offset)
+                error = groups.pack((predicted - noise).square().mean(1))
+                group_error = (error * slot_valid).sum(1) / slot_valid.sum(1).clamp_min(1)
+                weight = teacher['weight']
+                noise_loss = (group_error * weight).sum() / weight.sum().clamp_min(1e-6)
+            precision, coverage, quality_error = point_set_geometry_loss(generated, groups, teacher, self.depth_loss_beta)
+            set_loss = .5 * (precision + coverage)
+            point_weight = groups.unpack((teacher['weight'] / groups.valid.sum(1).clamp_min(1))[:, None].expand_as(groups.valid))
+            if self.export_quality_targets:
+                # Reuse the Reader's generic error/weight interface, now with
+                # Euclidean local-set error rather than camera-Z error.
+                meta.update(quality_direct_error=quality_error[inside].detach(),
+                    quality_direct_weight=point_weight[inside].detach(),
+                    quality_weak_error=torch.zeros_like(quality_error[inside]),
+                    quality_weak_weight=torch.zeros_like(quality_error[inside]),
+                    quality_weak_valid=torch.zeros_like(inside[inside]), quality_weak_coefficient=0.)
+            self._frame_metrics.update(diffusion_point_set_supervised_sources=int(teacher['valid'].sum()),
+                diffusion_point_set_supervised_queries=int(point_valid.sum()),
+                diffusion_supervised_union=matched_count,
+                diffusion_set_precision_loss_raw=float(precision.detach()),
+                diffusion_set_coverage_loss_raw=float(coverage.detach()),
+                diffusion_set_loss_raw=float(set_loss.detach()),
+                diffusion_set_loss_weighted=float((self.set_weight * set_loss).detach()),
+                diffusion_xyz_support_mae_m=float(quality_error[supervised_generated].mean().detach()) if matched_count else 0.)
+        loss = self.noise_weight * noise_loss + self.set_weight * set_loss
+        return virtual, loss, (len(virtual), matched_count, int(supported.sum())), (noise_loss.detach(), zero.detach()), meta
+
     def _one_frame(self, batch_dict, batch_index):
         self._frame_metrics = {}
         points = batch_dict['points']
@@ -443,7 +584,7 @@ class OnlineRadarDiffusion(nn.Module):
                  self.candidate_cfg['sigma_el_deg'] * torch.pi / 180)
         dr, da, de = [torch.randn(count, device=radar.device, generator=generator) * value
                       for value in sigma]
-        if self.ray_constraints:
+        if self.ray_constraints or self.use_point_set:
             dr = dr.clamp(-0.95 * self.range_tolerance, 0.95 * self.range_tolerance)
         r = (radius + dr).clamp_min(0.1)
         az, el = az + da, el + de
@@ -542,6 +683,9 @@ class OnlineRadarDiffusion(nn.Module):
                 'diffusion_image_token_valid_fraction': float(image_context.valid.float().mean()),
                 'diffusion_image_context_available': int(image_context.valid.any(dim=1).sum()),
             })
+        if self.use_point_set:
+            return self._point_set_frame(batch_dict, batch_index, anchors, source_xyz, repeat, prior,
+                prior_depth, condition, image_context, generator, original_rng)
         raw_shift = self._sample(condition, self.steps_train if self.training else self.steps_eval,
                                  generator, image_context)
         if self.ray_constraints:
@@ -742,6 +886,11 @@ class OnlineRadarDiffusion(nn.Module):
                         'diffusion_noise_loss_weighted': self.noise_weight * noise_mean,
                         'diffusion_depth_loss_weighted': self.depth_weight * depth_mean,
                         'diffusion_aux_loss': float(self.loss.detach()), **extra_metrics}
+        if self.use_point_set:
+            for key in ('diffusion_set_precision_loss_raw', 'diffusion_set_coverage_loss_raw',
+                        'diffusion_set_loss_raw', 'diffusion_set_loss_weighted',
+                        'diffusion_xyz_support_mae_m', 'diffusion_xyz_displacement_m'):
+                self.metrics[key] = extra_metrics.get(key, 0.) / max(len(losses), 1)
         if self.reference_enabled and self.training:
             # Match the frame-mean reduction of the actual diffusion loss.
             for source in ('direct', 'weak', 'surface'):

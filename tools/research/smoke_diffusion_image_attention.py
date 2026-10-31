@@ -7,6 +7,7 @@ requested device must already be free.
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -100,6 +101,8 @@ def main():
     # full-training GradScaler adaptation.
     scaler = torch.cuda.amp.GradScaler(init_scale=128.)
     report = dict(config=args.cfg_file, amp_scale=128., weight_updates=0,
+        cuda_allocator=os.environ.get('PYTORCH_CUDA_ALLOC_CONF'),
+        diffusion_x0_target=generator.x0_target,
         image_depth_supervision=model.fusion_vfe.ImageVFE.use_depth,
         single_sample_pooling_bn_eval=pooling_bn_eval,
         diffusion_initialization=generator.initialization_mode,
@@ -135,6 +138,10 @@ def main():
             image_projection=generator.denoiser.image_projection,
             radar_condition=generator.base.condition,
             camera_channel_reduce=model.fusion_vfe.ImageVFE.ffn.channel_reduce)
+        if generator.use_point_set:
+            modules['source_group_attention'] = generator.denoiser.group_attention
+            assert metrics['diffusion_point_set_supervised_sources'] > 0
+            assert metrics['diffusion_set_loss_weighted'] > 0
         if generator.reference_enabled:
             modules['reference_depth_head'] = generator.base.depth_head
             assert metrics['diffusion_reference_loss'] > 0
@@ -217,7 +224,7 @@ def main():
     _, val_loader, _ = build_dataloader(copy.deepcopy(cfg.DATA_CONFIG), cfg.CLASS_NAMES,
         batch_size=1, dist=False, workers=0, logger=logger, training=False)
     batch = next(iter(val_loader))
-    assert 'diffusion_depth_map' not in batch and 'diffusion_surface_points' not in batch
+    assert all(key not in batch for key in ('diffusion_depth_map', 'diffusion_surface_points', 'diffusion_lidar_points'))
     load_data_to_gpu(batch)
     with torch.no_grad():
         predictions, _ = model(batch)

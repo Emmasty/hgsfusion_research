@@ -17,6 +17,34 @@ SHARED_CONFIG = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_diffusion_shared_read
 
 
 def assert_backend_matches(cfg):
+    if cfg.MODEL.FusionVFE.OnlineDiffusion.get('X0_TARGET') == 'lidar_local_xyz_set':
+        # The XYZ experiment changes the frontend and its label source only.
+        # Normalize those explicit changes before reusing the strict backend
+        # contract; do not accidentally claim the old frontend was preserved.
+        normalized = copy.deepcopy(cfg)
+        shared_cfg = cfg_from_yaml_file(str(SHARED_CONFIG), EasyDict())
+        online = normalized.MODEL.FusionVFE.OnlineDiffusion
+        assert online.INITIALIZATION == 'random' and not online.get('CHECKPOINT')
+        assert online.TRAIN_CONDITION_ENCODER and online.IMAGE_CROSS_ATTENTION.ENABLED
+        assert not online.RAY_CONSTRAINTS and online.WEAK_TEACHER == 'none'
+        assert not online.SURFACE_SUPERVISION.ENABLED and not online.REFERENCE_DEPTH_SUPERVISION.ENABLED
+        assert online.DEPTH_WEIGHT == 0 and online.LOCAL_POINT_SET.SET_WEIGHT > 0
+        assert online.LOCAL_POINT_SET.SCALE_M > 0 and 2 <= online.SAMPLES_PER_ANCHOR <= 6
+        assert normalized.DATA_CONFIG.pop('LIDAR_POINT_SET_SUPERVISION') is True
+        assert normalized.DATA_CONFIG.LIDAR_SURFACE_SUPERVISION is False
+        normalized.DATA_CONFIG.LIDAR_SURFACE_SUPERVISION = True
+        expected = copy.deepcopy(shared_cfg.MODEL.FusionVFE.OnlineDiffusion)
+        changed = ('X0_TARGET', 'RAY_CONSTRAINTS', 'WEAK_TEACHER', 'DEPTH_WEIGHT',
+                   'SURFACE_SUPERVISION', 'REFERENCE_DEPTH_SUPERVISION', 'LOCAL_POINT_SET')
+        for key in changed:
+            online.pop(key, None)
+            expected.pop(key, None)
+        assert online == expected, 'Unexpected frontend change beyond the local point-set experiment'
+        normalized.MODEL.FusionVFE.OnlineDiffusion = shared_cfg.MODEL.FusionVFE.OnlineDiffusion
+        contract = assert_backend_matches(normalized)
+        contract.update(diffusion_frontend_preserved=False, diffusion_state='source-local XYZ point set',
+                        lidar_teacher='raw measured camera XYZ, train only', reference_depth_supervision=False)
+        return contract
     baseline = cfg_from_yaml_file(str(BASELINE), EasyDict())
     previous = cfg_from_yaml_file(str(FRONTEND), EasyDict())
     backend = copy.deepcopy(cfg.MODEL)

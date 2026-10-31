@@ -8,6 +8,7 @@ train_tag="${TRAIN_TAG:-${TRAIN_PREFIX:-s1_beta05_quality_full}_$(date +%Y%m%d-%
 train_cfg="${TRAIN_CFG:-tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality.yaml}"
 train_config_name="$(basename "$train_cfg" .yaml)"
 train_output="output/cfgs/hgsfusion/$train_config_name/$train_tag"
+train_resume_ckpt="${TRAIN_RESUME_CKPT:-}"
 IFS=',' read -r -a train_gpu_array <<< "$train_gpus"
 if [[ "${#train_gpu_array[@]}" -ne 4 ]]; then
     echo 'TRAIN_GPUS must contain exactly four GPUs (default: 0,1,2,3).' >&2
@@ -17,18 +18,37 @@ if [[ "$train_tag" == *'/'* || "$train_tag" == '.' || "$train_tag" == '..' ]]; t
     echo 'TRAIN_TAG must be a single directory name.' >&2
     exit 2
 fi
-# train.py sets start_epoch = epochs - num_epochs_to_eval; checkpoint selection
-# is inclusive (epoch >= start_epoch), so 25 - 10 evaluates epochs 15..25.
+# Validate immediately after epochs 15,16,...,25, before training the next epoch.
 train_command=("$train_python" -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4
     tools/train.py --launcher pytorch --cfg_file "$train_cfg" --extra_tag "$train_tag"
     --batch_size 4 --epochs 25 --workers "${TRAIN_WORKERS:-4}" --sync_bn --fix_random_seed
     --use_amp --wo_gpu_stat --ckpt_save_interval 1 --max_ckpt_save_num 30
-    --ckpt_save_time_interval 600 --num_epochs_to_eval 10)
+    --ckpt_save_time_interval 600 --eval_start_epoch 15 --eval_interval 1)
+if [[ -n "$train_resume_ckpt" ]]; then
+    if [[ ! -f "$train_resume_ckpt" ]]; then
+        echo "TRAIN_RESUME_CKPT does not exist: $train_resume_ckpt" >&2
+        exit 2
+    fi
+    train_command+=(--ckpt "$train_resume_ckpt")
+fi
 if [[ "${TRAIN_DRY_RUN:-0}" == 1 ]]; then
+    if [[ -n "${PYTORCH_CUDA_ALLOC_CONF:-}" ]]; then
+        printf 'PYTORCH_CUDA_ALLOC_CONF=%q ' "$PYTORCH_CUDA_ALLOC_CONF"
+    fi
     printf 'CUDA_VISIBLE_DEVICES=%q OMP_NUM_THREADS=2 ' "$train_gpus"
     printf '%q ' "${train_command[@]}"
     printf '\nOutput: %s\n' "$train_output"
     exit 0
+fi
+if [[ -n "$train_resume_ckpt" ]]; then
+    if [[ ! -d "$train_output" ]]; then
+        echo "Resume output directory does not exist: $train_output" >&2
+        exit 2
+    fi
+    echo "Resuming existing run: $train_output" >&2
+    export CUDA_VISIBLE_DEVICES="$train_gpus"
+    export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
+    exec "${train_command[@]}"
 fi
 if [[ -e "$train_output" ]]; then
     echo "Output already exists: $train_output. Set a new TRAIN_TAG for a fresh run." >&2
@@ -38,6 +58,7 @@ fi
 "$train_python" - "$train_cfg" "$train_output" "$train_gpus" <<'PY'
 import hashlib
 import json
+import os
 from pathlib import Path
 import pickle
 import shutil
@@ -45,7 +66,11 @@ import sys
 from pcdet.config import cfg, cfg_from_yaml_file
 cfg_from_yaml_file(sys.argv[1], cfg)
 assert cfg.DATA_CONFIG.PILOT_TRAIN_FRAMES == cfg.DATA_CONFIG.PILOT_VAL_FRAMES == 0
-assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == 'reachable6'
+point_set = cfg.MODEL.FusionVFE.OnlineDiffusion.X0_TARGET == 'lidar_local_xyz_set'
+assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == ('none' if point_set else 'reachable6')
+if point_set:
+    assert cfg.DATA_CONFIG.LIDAR_POINT_SET_SUPERVISION
+    assert not cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
 backend_contract = None
 if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
@@ -79,7 +104,7 @@ image_initial = Path(cfg.MODEL.FusionVFE.ImageVFE.FFN.DDN.ARGS.pretrained_path)
 initial_paths = [image_initial]
 if diffusion_initialization == 'random':
     assert not online.get('CHECKPOINT'), 'Random diffusion must not load a pilot checkpoint'
-    assert online.TRAIN_CONDITION_ENCODER and online.X0_TARGET == 'lidar_depth_residual'
+    assert online.TRAIN_CONDITION_ENCODER and online.X0_TARGET in ('lidar_depth_residual', 'lidar_local_xyz_set')
     assert 'CANDIDATE_CONFIG' in online
 else:
     assert diffusion_initialization == 'checkpoint'
@@ -106,14 +131,20 @@ files = [Path(sys.argv[1]), Path('tools/research/run_s1_quality_full.sh'),
     Path('pcdet/models/fusion/fusion_after_bev_anchor_groups.py'),
     Path('diffusion_online/geometry.py'), Path('diffusion_online/lidar_teacher.py'),
     Path('diffusion_online/image_cross_attention.py'),
+    Path('diffusion_online/point_set_diffusion.py'), Path('diffusion_online/point_set_teacher.py'),
     Path('diffusion_debug01/oned_model.py'), Path('diffusion_test/radar_prior_model.py'),
     Path('diffusion_online/surface_teacher.py'), Path('pcdet/datasets/kitti/vod_dataset.py'),
     Path('pcdet/datasets/dataset.py'),
     Path('tools/train.py'), Path('tools/train_utils/train_utils.py'),
+    Path('tools/train_utils/epoch_eval.py'), Path('tools/eval_utils/eval_utils.py'), Path('tools/test.py'),
     Path('tools/train_utils/optimization/__init__.py'),
     Path('tools/train_utils/optimization/fastai_optim.py'),
     Path('tools/train_utils/optimization/learning_schedules_fastai.py'),
     Path('tools/cfgs/dataset_configs/vod_fusion.yaml')]
+if point_set:
+    files.extend(Path(path) for path in [
+        'tools/research/run_local_point_set_full.sh',
+        'tools/cfgs/hgsfusion/hgsfusion_vod_diffusion_shared_reader_hgsfusion_backend.yaml'])
 if surface.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_quality_full.sh'))
 if attention.get('ENABLED', False):
@@ -150,10 +181,14 @@ for source in files:
     shutil.copy2(source, target)
     hashes[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
 metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
+    cuda_allocator=os.environ.get('PYTORCH_CUDA_ALLOC_CONF'),
     evaluation_start_epoch=15, evaluation_end_epoch=25,
+    evaluation_mode='after_each_training_epoch', evaluation_interval=1,
     initialization=f'fresh detector; image pretrained; diffusion {diffusion_initialization}; fresh optimizer',
     diffusion_initialization=diffusion_initialization,
     diffusion_candidate_config=dict(online.get('CANDIDATE_CONFIG', {})),
+    diffusion_x0_target=online.X0_TARGET,
+    local_point_set=dict(online.get('LOCAL_POINT_SET', {})),
     image_depth_supervision=bool(cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH),
     reference_depth_supervision=dict(reference),
     full_info_counts=counts, source_sha256=hashes,

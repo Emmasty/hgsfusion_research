@@ -80,7 +80,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.quality_loss = None
 
     def _quality_target(self, error):
-        """Detached camera-Z quality target; Gaussian width is measured in metres."""
+        """Detached geometric affinity in metres (camera-Z or local XYZ set error)."""
         error = error.detach().float()
         if self.quality_target_type == 'gaussian':
             return torch.exp(-0.5 * (error / self.quality_target_sigma).square())

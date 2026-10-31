@@ -335,7 +335,9 @@ def eval_one_epoch(cfg, args, model, dataloader, epoch_id, logger, dist_test=Fal
         infer_time_meter = common_utils.AverageMeter()
 
     logger.info('*************** EPOCH %s EVALUATION *****************' % epoch_id)
-    if dist_test:
+    # Inline validation reuses the training DDP wrapper. Wrapping the same
+    # parameters twice would add extra reducer hooks before training resumes.
+    if dist_test and not isinstance(model, torch.nn.parallel.DistributedDataParallel):
         num_gpus = torch.cuda.device_count()
         local_rank = cfg.LOCAL_RANK % num_gpus
         model = torch.nn.parallel.DistributedDataParallel(

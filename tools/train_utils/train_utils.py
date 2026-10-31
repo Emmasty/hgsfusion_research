@@ -196,13 +196,15 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                             )
                     )
                     if 'diffusion_aux_loss' in tb_dict:
+                        geometry_name = 'XYZ set' if 'diffusion_set_loss_weighted' in tb_dict else 'LiDAR depth'
+                        geometry_loss = tb_dict.get('diffusion_set_loss_weighted', tb_dict['diffusion_depth_loss_weighted'])
                         logger.info(
                             'Loss parts: non_diffusion %.4f, diffusion %.4f '
-                            '(noise %.4f, LiDAR depth %.4f); '
+                            '(noise %.4f, %s %.4f); '
                             'denoiser grad before clipping %.3e, missing %d/%d tensors',
                             tb_dict['loss_non_diffusion'], tb_dict['diffusion_aux_loss'],
                             tb_dict['diffusion_noise_loss_weighted'],
-                            tb_dict['diffusion_depth_loss_weighted'],
+                            geometry_name, geometry_loss,
                             tb_dict.get('grad_denoiser_norm_preclip', float('nan')),
                             tb_dict.get('grad_denoiser_none', 0),
                             tb_dict.get('grad_denoiser_param_tensors', 0)
@@ -309,7 +311,9 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 lr_warmup_scheduler=None, ckpt_save_interval=1, max_ckpt_save_num=50,
                 merge_all_iters_to_one_epoch=False, use_amp=False, fp32_offload=False,
                 use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None,
-                scaler=None):
+                scaler=None, epoch_evaluator=None, eval_start_epoch=15, eval_interval=1):
+    if eval_start_epoch < 0 or eval_interval < 1:
+        raise ValueError('Evaluation start must be nonnegative and interval must be positive')
     accumulated_iter = start_iter
     # One scaler per training run, including direct callers of train_model.
     # tools/train.py passes the instance whose state was restored at resume.
@@ -359,7 +363,10 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
 
             # save trained model
             trained_epoch = cur_epoch + 1
-            if trained_epoch % ckpt_save_interval == 0 and rank == 0:
+            evaluate_now = (epoch_evaluator is not None and eval_start_epoch > 0 and
+                            trained_epoch >= eval_start_epoch and
+                            (trained_epoch - eval_start_epoch) % eval_interval == 0)
+            if (trained_epoch % ckpt_save_interval == 0 or evaluate_now) and rank == 0:
 
                 ckpt_list = glob.glob(str(ckpt_save_dir / 'checkpoint_epoch_*.pth'))
                 ckpt_list.sort(key=os.path.getmtime)
@@ -372,6 +379,11 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 save_checkpoint(
                     checkpoint_state(model, optimizer, trained_epoch, accumulated_iter, scaler=scaler), filename=ckpt_name,
                 )
+            if evaluate_now:
+                # No gradient accumulation crosses epoch boundaries in this
+                # trainer. Release the last batch's gradients before inference.
+                optimizer.zero_grad(set_to_none=True)
+                epoch_evaluator(model, trained_epoch, accumulated_iter)
 
 
 def model_state_to_cpu(model_state):
