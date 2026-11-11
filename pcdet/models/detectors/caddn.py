@@ -93,6 +93,7 @@ class CaDDN(Detector3DTemplate):
             tb_dict.update({
                 'loss_occ': loss_occ.item()
             })
+            tb_dict.update(getattr(self.fusion_vfe.radar_occupancy, 'metrics', {}))
 
             loss = loss + loss_occ
 

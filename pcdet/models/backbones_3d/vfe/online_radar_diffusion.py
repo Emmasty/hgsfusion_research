@@ -10,6 +10,7 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
+from pcdet.utils.metric_utils import scalar_metrics_to_python
 
 from diffusion_test.radar_prior_model import BaseDepthModel
 from diffusion_debug01.oned_model import DepthDenoiser, DepthSchedule, SCALE_M
@@ -22,7 +23,9 @@ from diffusion_online.surface_teacher import local_surface_teacher
 from diffusion_online.image_cross_attention import LocalImageDepthDenoiser
 from diffusion_online.point_set_diffusion import (
     LocalImagePointSetDenoiser, group_candidates, sample_point_set, constrain_generated_points,
+    predict_point_set_noise,
 )
+from diffusion_online.state_image_sampling import StateImageSampler
 from diffusion_online.point_set_teacher import local_lidar_point_sets, point_set_geometry_loss
 
 
@@ -82,6 +85,13 @@ class OnlineRadarDiffusion(nn.Module):
             self.denoiser.load_state_dict(checkpoint['denoiser'])
         attention_config = config.get('IMAGE_CROSS_ATTENTION', {})
         self.use_image_attention = bool(attention_config.get('ENABLED', False))
+        self.state_image_cfg = attention_config.get('STATE_SAMPLING', {})
+        self.use_state_image_sampling = bool(self.state_image_cfg.get('ENABLED', False))
+        self.state_image_max_time = float(self.state_image_cfg.get('MAX_NORMALIZED_TIME', .35))
+        if self.use_state_image_sampling and (not self.use_point_set or not self.use_image_attention):
+            raise ValueError('STATE_SAMPLING requires local XYZ point sets and image cross-attention')
+        if not math.isfinite(self.state_image_max_time) or not 0 <= self.state_image_max_time <= 1:
+            raise ValueError('STATE_SAMPLING.MAX_NORMALIZED_TIME must be in [0, 1]')
         if self.use_point_set and not self.use_image_attention:
             raise ValueError('Local point-set diffusion requires IMAGE_CROSS_ATTENTION.ENABLED=True')
         if self.use_image_attention:
@@ -426,15 +436,30 @@ class OnlineRadarDiffusion(nn.Module):
         """XYZ branch at the existing densifier interface; the backend is shared."""
         groups = group_candidates(source_index, self.samples_per_anchor)
         offset = (prior - source) / self.xyz_scale_m
-        residual = sample_point_set(self.denoiser, self.schedule.alpha_bar, condition,
-            image_context, groups, offset, self.steps_train if self.training else self.steps_eval,
-            self.xyz_scale_m, self.max_residual_m, generator)
         r2c = batch['trans_lidar_to_cam'][batch_index].float()
         p2 = batch['trans_cam_to_img'][batch_index].float()
         aug = batch['lidar_aug_matrix'][batch_index].float()
         height, width = batch['images'].shape[-2:]
         frame_shape = batch.get('image_shape', prior.new_tensor([[height, width]]).expand(batch['batch_size'], -1))[batch_index]
         frame_height, frame_width = map(int, frame_shape)
+        image_sampler = None
+        if self.use_state_image_sampling:
+            image = batch['images'][batch_index]
+            def quality_at_uv(uv):
+                patches = self.image_patches(image, uv, self.candidate_cfg['patch_size'], width, height)
+                saturated = (patches >= 250).all(1) | (patches <= 5).all(1)
+                return 1 - saturated.float().mean((1, 2))
+            image_sampler = StateImageSampler(self.denoiser,
+                [f[batch_index] for f in batch['features']], image_context, prior, source,
+                r2c, p2, aug, self.point_range, (height, width), (frame_height, frame_width),
+                self.project, quality_at_uv, self.xyz_scale_m, self.range_tolerance,
+                flipped='flip_x' in batch and bool(batch['flip_x'][batch_index]),
+                max_time=self.state_image_max_time)
+        sample_args = (self.denoiser, self.schedule.alpha_bar, condition, image_context, groups,
+                       offset, self.steps_train if self.training else self.steps_eval,
+                       self.xyz_scale_m, self.max_residual_m, generator)
+        # Keep the old call signature as well as behavior for legacy ablations.
+        residual = sample_point_set(*sample_args, image_sampler=image_sampler) if image_sampler is not None else sample_point_set(*sample_args)
         generated, inside, fraction = constrain_generated_points(prior, residual, source, r2c, p2, aug,
             self.point_range, (frame_height, frame_width), self.max_residual_m, self.range_tolerance)
         augmented = (torch.cat((generated, torch.ones_like(generated[:, :1])), 1) @ aug.T)[:, :3]
@@ -483,8 +508,8 @@ class OnlineRadarDiffusion(nn.Module):
         noise_loss = set_loss = zero
         matched_count = 0
         self._frame_metrics.update(diffusion_point_set_sources=len(groups.sources),
-            diffusion_xyz_backtracked=int((inside & (fraction < 1)).sum()),
-            diffusion_xyz_displacement_m=float((generated - prior).norm(dim=1).detach().mean()))
+            diffusion_xyz_backtracked=(inside & (fraction < 1)).sum(),
+            diffusion_xyz_displacement_m=(generated - prior).norm(dim=1).detach().mean())
         if self.training:
             records = batch.get('diffusion_lidar_points')
             if records is None:
@@ -512,9 +537,11 @@ class OnlineRadarDiffusion(nn.Module):
                 point_times = groups.unpack(times[:, None].expand_as(groups.valid))
                 alpha = self.schedule.alpha_bar[point_times, None]
                 noise = torch.randn(x0.shape, device=x0.device, generator=noise_rng)
-                predicted = self.denoiser(alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
-                    point_times.float() / (len(self.schedule.alpha_bar) - 1), condition,
-                    image_context, groups, offset)
+                predicted = predict_point_set_noise(self.denoiser,
+                    alpha.sqrt() * x0 + (1 - alpha).sqrt() * noise,
+                    point_times.float() / (len(self.schedule.alpha_bar) - 1), alpha,
+                    condition, image_context, groups, offset, self.max_residual_m / self.xyz_scale_m,
+                    image_sampler, branch='noise')
                 error = groups.pack((predicted - noise).square().mean(1))
                 group_error = (error * slot_valid).sum(1) / slot_valid.sum(1).clamp_min(1)
                 weight = teacher['weight']
@@ -530,14 +557,16 @@ class OnlineRadarDiffusion(nn.Module):
                     quality_weak_error=torch.zeros_like(quality_error[inside]),
                     quality_weak_weight=torch.zeros_like(quality_error[inside]),
                     quality_weak_valid=torch.zeros_like(inside[inside]), quality_weak_coefficient=0.)
-            self._frame_metrics.update(diffusion_point_set_supervised_sources=int(teacher['valid'].sum()),
-                diffusion_point_set_supervised_queries=int(point_valid.sum()),
+            self._frame_metrics.update(diffusion_point_set_supervised_sources=teacher['valid'].sum(),
+                diffusion_point_set_supervised_queries=point_valid.sum(),
                 diffusion_supervised_union=matched_count,
-                diffusion_set_precision_loss_raw=float(precision.detach()),
-                diffusion_set_coverage_loss_raw=float(coverage.detach()),
-                diffusion_set_loss_raw=float(set_loss.detach()),
-                diffusion_set_loss_weighted=float((self.set_weight * set_loss).detach()),
-                diffusion_xyz_support_mae_m=float(quality_error[supervised_generated].mean().detach()) if matched_count else 0.)
+                diffusion_set_precision_loss_raw=precision.detach(),
+                diffusion_set_coverage_loss_raw=coverage.detach(),
+                diffusion_set_loss_raw=set_loss.detach(),
+                diffusion_set_loss_weighted=(self.set_weight * set_loss).detach(),
+                diffusion_xyz_support_mae_m=quality_error[supervised_generated].mean().detach() if matched_count else 0.)
+        if image_sampler is not None:
+            self._frame_metrics.update(image_sampler.metrics())
         loss = self.noise_weight * noise_loss + self.set_weight * set_loss
         return virtual, loss, (len(virtual), matched_count, int(supported.sum())), (noise_loss.detach(), zero.detach()), meta
 
@@ -680,8 +709,8 @@ class OnlineRadarDiffusion(nn.Module):
                 [feature[batch_index] for feature in image_features], image_uv,
                 (height, width), (frame_height, frame_width), quality, drop_image=drop_image)
             self._frame_metrics.update({
-                'diffusion_image_token_valid_fraction': float(image_context.valid.float().mean()),
-                'diffusion_image_context_available': int(image_context.valid.any(dim=1).sum()),
+                'diffusion_image_token_valid_fraction': image_context.valid.float().mean(),
+                'diffusion_image_context_available': image_context.valid.any(dim=1).sum(),
             })
         if self.use_point_set:
             return self._point_set_frame(batch_dict, batch_index, anchors, source_xyz, repeat, prior,
@@ -856,7 +885,7 @@ class OnlineRadarDiffusion(nn.Module):
         with torch.cuda.amp.autocast(enabled=False):
             for b in range(batch_dict['batch_size']):
                 virtual, loss, counts, components, meta = self._one_frame(batch_dict, b)
-                for name, value in self._frame_metrics.items():
+                for name, value in scalar_metrics_to_python(self._frame_metrics).items():
                     extra_metrics[name] = extra_metrics.get(name, 0) + value
                 generated_groups.append(meta)
                 if virtual is not None:
@@ -905,4 +934,9 @@ class OnlineRadarDiffusion(nn.Module):
             self.metrics['diffusion_image_attention_gain'] = float(self.denoiser.image_gain.detach())
             self.metrics['diffusion_image_token_valid_fraction'] = extra_metrics.get(
                 'diffusion_image_token_valid_fraction', 0.) / batch_dict['batch_size']
+        if self.use_state_image_sampling:
+            for branch in ('sampling', 'noise'):
+                prefix = 'diffusion_image_state_' + branch
+                self.metrics[prefix + '_shift_px'] = extra_metrics.get(prefix + '_shift_sum_px', 0.) / max(
+                    extra_metrics.get(prefix + '_updated', 0.), 1.)
         return batch_dict

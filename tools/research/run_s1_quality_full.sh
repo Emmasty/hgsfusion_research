@@ -145,6 +145,22 @@ if point_set:
     files.extend(Path(path) for path in [
         'tools/research/run_local_point_set_full.sh',
         'tools/cfgs/hgsfusion/hgsfusion_vod_diffusion_shared_reader_hgsfusion_backend.yaml'])
+    if attention.get('STATE_SAMPLING', {}).get('ENABLED', False):
+        files.extend(Path(path) for path in [
+            'diffusion_online/state_image_sampling.py',
+            'tools/research/run_state_point_set_full.sh',
+            'tools/cfgs/hgsfusion/hgsfusion_vod_state_point_set_diffusion.yaml'])
+consistency = cfg.MODEL.FusionVFE.RadarOccupancy.get('CONSISTENCY_DSM', {})
+if consistency.get('ENABLED', False):
+    files.extend(Path(path) for path in [
+        'pcdet/models/backbones_3d/vfe/consistency_dsm.py',
+        'tools/research/run_state_consistency_dsm_full.sh'])
+# Preserve the equivalent compute changes as well as the method changes.
+files.extend(Path(path) for path in [
+    'pcdet/utils/metric_utils.py',
+    'pcdet/models/backbones_3d/vfe/pillarnet_modules/pcnres18.py',
+    'pcdet/models/backbones_3d/vfe/pillarnet_modules/lss_fpn.py',
+    'pcdet/models/model_utils/basic_block_2d.py'])
 if surface.get('ENABLED', False):
     files.append(Path('tools/research/run_s1_surface_quality_full.sh'))
 if attention.get('ENABLED', False):
@@ -189,6 +205,8 @@ metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
     diffusion_candidate_config=dict(online.get('CANDIDATE_CONFIG', {})),
     diffusion_x0_target=online.X0_TARGET,
     local_point_set=dict(online.get('LOCAL_POINT_SET', {})),
+    state_image_sampling=dict(attention.get('STATE_SAMPLING', {})),
+    consistency_dsm=dict(consistency),
     image_depth_supervision=bool(cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH),
     reference_depth_supervision=dict(reference),
     full_info_counts=counts, source_sha256=hashes,

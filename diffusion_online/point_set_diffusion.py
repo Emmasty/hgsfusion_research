@@ -1,8 +1,8 @@
 """Source-local XYZ diffusion. Neither the denoiser nor sampling accepts LiDAR.
 
 Candidate order is arbitrary: self-attention mixes candidates only within the
-same radar source, with padding masked out. Image K/V are sampled once at the
-candidate priors and shared by training and DDIM sampling.
+same radar source, with padding masked out. An optional state-driven sampler
+refreshes image K/V from a detached clean prediction at low noise levels.
 """
 import math
 from typing import NamedTuple
@@ -91,15 +91,43 @@ class LocalImagePointSetDenoiser(LocalImageDepthDenoiser):
         return self.radar_head(query) + self.image_gain * available[:, None] * image_update
 
 
+def predict_point_set_noise(denoiser, state, normalized_time, alpha, condition,
+                            context, groups, prior_offset, max_normalized_displacement,
+                            image_sampler=None, branch='sampling'):
+    """Shared training/inference predictor-corrector; no teacher input.
+
+    Low-noise rows first estimate clean XYZ with the original context, then
+    predict epsilon again at the SAME noisy state/time with refreshed K/V.
+    High-noise rows use the original prediction. Coordinate selection is
+    detached, but the final epsilon and resampled features remain trainable.
+    """
+    active = image_sampler.eligible(normalized_time) if image_sampler is not None else None
+    refresh = active is not None and bool(active.any())
+    # DDIM uses a common t: a preview that only chooses a grid needs no graph.
+    # Random-time supervision can mix t across groups, so preserve its high-t
+    # prediction graph rather than detaching the whole mixed batch.
+    with torch.set_grad_enabled(torch.is_grad_enabled() and not (refresh and bool(active.all()))):
+        first = denoiser(state, normalized_time, condition, context, groups, prior_offset)
+    if not refresh:
+        return first
+    with torch.no_grad():
+        clean = bound_displacement((state.detach() - (1 - alpha).sqrt() * first.detach()) / alpha.sqrt(),
+                                   max_normalized_displacement)
+    refreshed = image_sampler.refresh(clean, active, branch)
+    corrected = denoiser(state, normalized_time, condition, refreshed, groups, prior_offset)
+    return torch.where(active[:, None], corrected, first)
+
+
 def sample_point_set(denoiser, alpha_bar, condition, context, groups, prior_offset,
-                     steps, scale_m, max_displacement, generator=None):
+                     steps, scale_m, max_displacement, generator=None, image_sampler=None):
     """Differentiable bounded DDIM; training/eval use the same joint denoiser."""
     times = torch.linspace(len(alpha_bar) - 1, 0, steps, device=condition.device).round().long()
     state = torch.randn((len(condition), 3), device=condition.device, generator=generator)
     for index, time in enumerate(times):
         alpha = alpha_bar[time]
         normalized_time = state.new_full((len(state),), float(time) / (len(alpha_bar) - 1))
-        epsilon = denoiser(state, normalized_time, condition, context, groups, prior_offset)
+        epsilon = predict_point_set_noise(denoiser, state, normalized_time, alpha,
+            condition, context, groups, prior_offset, max_displacement / scale_m, image_sampler)
         clean = bound_displacement((state - (1 - alpha).sqrt() * epsilon) / alpha.sqrt(),
                                    max_displacement / scale_m)
         if index + 1 == len(times):
@@ -123,6 +151,7 @@ def constrain_generated_points(prior, displacement, source, radar_to_cam, projec
     accepted = torch.zeros(len(prior), device=prior.device, dtype=torch.bool)
     fraction = prior.new_zeros(len(prior))
     height, width = image_shape
+    source_range = source.norm(dim=1)
     for iteration in range(11):
         factor = .5 ** iteration if iteration < 10 else 0.
         candidate = prior + factor * displacement
@@ -135,9 +164,13 @@ def constrain_generated_points(prior, displacement, source, radar_to_cam, projec
                  (camera[:, 2] > .1) & (uv[:, 0] >= 0) & (uv[:, 0] < width) &
                  (uv[:, 1] >= 0) & (uv[:, 1] < height) &
                  (augmented >= pc_range[:3]).all(1) & (augmented < pc_range[3:]).all(1) &
-                 ((candidate.norm(dim=1) - source.norm(dim=1)).abs() <= range_tolerance + 1e-5))
+                 ((candidate.norm(dim=1) - source_range).abs() <= range_tolerance + 1e-5))
         use = valid & ~accepted
         output = torch.where(use[:, None], candidate, output)
         fraction = torch.where(use, torch.full_like(fraction, factor), fraction)
         accepted = accepted | valid
+        # Accepted points never change in later passes; keep every fallback
+        # factor for unresolved points, but stop once the entire frame is valid.
+        if bool(accepted.all()):
+            break
     return output, accepted, fraction

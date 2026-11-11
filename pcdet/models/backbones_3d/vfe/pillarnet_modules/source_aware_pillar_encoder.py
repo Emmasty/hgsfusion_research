@@ -11,6 +11,7 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
+from pcdet.utils.metric_utils import scalar_metrics_to_python
 
 
 class SourceAwarePillarFeatureNet(nn.Module):
@@ -343,11 +344,12 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.quality_loss = None
         if self.quality_enabled:
             logits = self.reliability(generated_input.detach()).squeeze(1)
-            confidence = logits.sigmoid().detach() * geometry
+            probability = logits.sigmoid().detach()
+            confidence = probability * geometry
             if self.training:
                 quality_metrics = self._quality_supervision(
                     logits, points_list, groups, [len(frame[3]) for frame in frames])
-            quality_metrics['reader_quality_mean'] = float(logits.detach().sigmoid().mean()) if len(logits) else 0.
+            quality_metrics['reader_quality_mean'] = probability.mean() if len(logits) else 0.
         else:
             confidence = self.reliability(generated_encoded).squeeze(1).sigmoid() * geometry
         weights = confidence * inverse_source_count
@@ -369,27 +371,26 @@ class SourceAwarePillarFeatureNet(nn.Module):
         update = update * generated_present[:, None]
         fused = real_features + update
         with torch.no_grad():
-            self.metrics = {
-                'pillar_real_points': int(real_mask.sum()),
-                'pillar_generated_points': int((~real_mask).sum()),
-                'pillar_foreground_points': sum(int(((p[:, -2] <= .5) & (p[:, -1] <= .5)).sum())
+            generated_gate = gate[generated_present]
+            generated_only_gate = gate[~real_present & generated_present]
+            mixed_gate = gate[real_present & generated_present]
+            self.metrics = scalar_metrics_to_python({
+                'pillar_real_points': real_mask.sum(),
+                'pillar_generated_points': (~real_mask).sum(),
+                'pillar_foreground_points': sum(((p[:, -2] <= .5) & (p[:, -1] <= .5)).sum()
                                                for p in points_list) if self.include_foreground else 0,
-                'pillar_real_cells': int(real_present.sum()),
-                'pillar_generated_cells': int(generated_present.sum()),
-                'pillar_generated_only_cells': int((~real_present & generated_present).sum()),
-                'pillar_mixed_cells': int((real_present & generated_present).sum()),
-                'pillar_generated_weight_mean': float(confidence.mean()) if len(confidence) else 0.,
-                'pillar_generated_gate_mean': float(gate[generated_present].mean())
-                    if generated_present.any() else 0.,
-                'pillar_generated_update_ratio': float(update.norm() / real_features.norm().clamp_min(1e-6)),
-                'pillar_generated_gate_std': float(gate[generated_present].std(unbiased=False))
-                    if generated_present.any() else 0.,
-                'pillar_generated_only_gate_mean': float(gate[~real_present & generated_present].mean())
-                    if (~real_present & generated_present).any() else 0.,
-                'pillar_mixed_gate_mean': float(gate[real_present & generated_present].mean())
-                    if (real_present & generated_present).any() else 0.,
+                'pillar_real_cells': real_present.sum(),
+                'pillar_generated_cells': generated_present.sum(),
+                'pillar_generated_only_cells': (~real_present & generated_present).sum(),
+                'pillar_mixed_cells': (real_present & generated_present).sum(),
+                'pillar_generated_weight_mean': confidence.mean() if len(confidence) else 0.,
+                'pillar_generated_gate_mean': generated_gate.mean() if len(generated_gate) else 0.,
+                'pillar_generated_update_ratio': update.norm() / real_features.norm().clamp_min(1e-6),
+                'pillar_generated_gate_std': generated_gate.std(unbiased=False) if len(generated_gate) else 0.,
+                'pillar_generated_only_gate_mean': generated_only_gate.mean() if len(generated_only_gate) else 0.,
+                'pillar_mixed_gate_mean': mixed_gate.mean() if len(mixed_gate) else 0.,
                 **quality_metrics,
-            }
+            })
         return fused, indices
 
     def forward(self, example):

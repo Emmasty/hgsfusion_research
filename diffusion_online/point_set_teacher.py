@@ -43,13 +43,15 @@ def local_lidar_point_sets(cloud, prior, source, groups, max_displacement, range
     cloud = cloud[first]
     centers = packed_prior.sum(1) / slots.sum(1).clamp_min(1)[:, None]
     sources = groups.pack(source).sum(1) / slots.sum(1).clamp_min(1)[:, None]
+    cloud_range = cloud.norm(dim=1)
+    source_range = sources.norm(dim=1)
     k = min(max_support, len(cloud))
     for start in range(0, count, chunk_size):
         end = min(start + chunk_size, count)
         distances = torch.cdist(centers[start:end], cloud)
         seed_distance, seed_id = distances.min(1)
         connected = torch.cdist(cloud[seed_id], cloud) <= patch_radius_m
-        reachable = ((cloud.norm(dim=1)[None] - sources[start:end].norm(dim=1)[:, None]).abs()
+        reachable = ((cloud_range[None] - source_range[start:end, None]).abs()
                      <= range_tolerance)
         distances = distances.masked_fill(~(connected & reachable), float('inf'))
         distance, index = distances.topk(k, dim=1, largest=False, sorted=True)

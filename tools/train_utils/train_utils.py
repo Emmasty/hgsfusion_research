@@ -38,6 +38,7 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
         # available fallback. New checkpoints preserve actual successful steps.
         unwrapped_model.successful_optimizer_steps = int(accumulated_iter)
     online_diffusion = getattr(getattr(unwrapped_model, 'fusion_vfe', None), 'online_diffusion', None)
+    occupancy = getattr(getattr(unwrapped_model, 'fusion_vfe', None), 'radar_occupancy', None)
     
     if rank == 0:
         pbar = tqdm.tqdm(total=total_it_each_epoch, leave=leave_pbar, desc='train', dynamic_ncols=True)
@@ -69,6 +70,11 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             tb_log.add_scalar('meta_data/learning_rate', cur_lr, accumulated_iter)
 
         model.train()
+        if getattr(occupancy, 'consistency_dsm_enabled', False):
+            # Batch-end epoch progress makes the epoch-5 checkpoint fully
+            # transitioned. The saved blend also controls standalone evaluation.
+            occupancy.consistency_dsm.set_training_progress(
+                (cur_epoch or 0) + (cur_it + 1) / total_it_each_epoch)
         if online_diffusion is not None:
             online_diffusion.supervision_step = unwrapped_model.successful_optimizer_steps
         optimizer.zero_grad()

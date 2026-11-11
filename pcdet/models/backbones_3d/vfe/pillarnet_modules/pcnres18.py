@@ -272,7 +272,10 @@ class SpMiddlePillarEncoder18(nn.Module):
         x_conv1 = self.conv1(sp_tensor) # [B, 32, 320, 320]
         x_conv2 = self.conv2(x_conv1) # [B, 64, 160, 160]
         x_conv3 = self.conv3(x_conv2) # [B, 128, 80, 80]
-        x_conv4 = self.conv4(x_conv3) # [B, 256, 40, 40]
+        # x_conv4 = self.conv4(x_conv3)  # Redundant for OUT_INDICES=[0, 1, 2].
+        # Keep the registered stage/weight names for checkpoint compatibility.
+        if 3 in self.out_indices:
+            x_conv4 = self.conv4(x_conv3) # [B, 256, 40, 40]
         # x_conv4 = x_conv4.dense()
         # x_conv5 = self.conv5(x_conv4) # [B, 256, 20, 20]
         out_list = []

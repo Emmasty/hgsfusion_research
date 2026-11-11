@@ -1,6 +1,7 @@
 """Validate the original HGSFusion backend and the retained diffusion frontend."""
 import argparse
 import copy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -14,9 +15,35 @@ BASELINE = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod.yaml'
 FRONTEND = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_surface_cross_attention.yaml'
 CONFIG = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_diffusion_hgsfusion_backend.yaml'
 SHARED_CONFIG = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_diffusion_shared_reader_hgsfusion_backend.yaml'
+STATE_CONFIG = ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_state_point_set_diffusion.yaml'
+STATE_CONFIG_SHA256 = 'a7b79de6e66d6d75ee8643280fcb8816eb6d6ade03a8b0adce8a913bac105140'
 
 
 def assert_backend_matches(cfg):
+    consistency = cfg.MODEL.FusionVFE.RadarOccupancy.get('CONSISTENCY_DSM')
+    if consistency is not None:
+        # This ablation changes DSM only, relative to the recorded best state
+        # experiment. Do not silently permit a static generator or a new LR.
+        assert hashlib.sha256(STATE_CONFIG.read_bytes()).hexdigest() == STATE_CONFIG_SHA256
+        normalized = copy.deepcopy(cfg)
+        normalized.MODEL.FusionVFE.RadarOccupancy.pop('CONSISTENCY_DSM')
+        for key in ('ROOT_DIR', 'LOCAL_RANK', 'TAG', 'EXP_GROUP_PATH'):
+            normalized.pop(key, None)  # Runtime metadata, not experiment settings.
+        reference = cfg_from_yaml_file(str(STATE_CONFIG), EasyDict())
+        assert normalized == reference, 'Consistency DSM must preserve every non-DSM state experiment setting'
+        assert isinstance(consistency.ENABLED, bool)
+        assert set(consistency) <= {
+            'ENABLED', 'ALPHA', 'SUPPORT_FLOOR', 'SUPPORT_KERNEL',
+            'IMAGE_LOSS_WEIGHT', 'WARMUP_EPOCHS', 'TRANSITION_EPOCHS', 'LOG_INTERVAL'}
+        contract = assert_backend_matches(normalized)
+        contract.update(consistency_dsm=dict(consistency),
+                        state_experiment_except_dsm_config_equal=True,
+                        original_model_config_equal=False,
+                        original_backend_except_reader_config_equal=False,
+                        original_backend_except_reader_and_image_depth_config_equal=False)
+        if consistency.ENABLED:
+            contract['occupancy'] = 'RadarOccupancy2DV2/ASPP/focal + consistency residual DSM'
+        return contract
     if cfg.MODEL.FusionVFE.OnlineDiffusion.get('X0_TARGET') == 'lidar_local_xyz_set':
         # The XYZ experiment changes the frontend and its label source only.
         # Normalize those explicit changes before reusing the strict backend
@@ -30,6 +57,11 @@ def assert_backend_matches(cfg):
         assert not online.SURFACE_SUPERVISION.ENABLED and not online.REFERENCE_DEPTH_SUPERVISION.ENABLED
         assert online.DEPTH_WEIGHT == 0 and online.LOCAL_POINT_SET.SET_WEIGHT > 0
         assert online.LOCAL_POINT_SET.SCALE_M > 0 and 2 <= online.SAMPLES_PER_ANCHOR <= 6
+        state_sampling = online.IMAGE_CROSS_ATTENTION.pop('STATE_SAMPLING', {})
+        if state_sampling:
+            assert set(state_sampling) == {'ENABLED', 'MAX_NORMALIZED_TIME'}
+            assert isinstance(state_sampling.ENABLED, bool)
+            assert 0 <= state_sampling.MAX_NORMALIZED_TIME <= 1
         assert normalized.DATA_CONFIG.pop('LIDAR_POINT_SET_SUPERVISION') is True
         assert normalized.DATA_CONFIG.LIDAR_SURFACE_SUPERVISION is False
         normalized.DATA_CONFIG.LIDAR_SURFACE_SUPERVISION = True
@@ -43,7 +75,8 @@ def assert_backend_matches(cfg):
         normalized.MODEL.FusionVFE.OnlineDiffusion = shared_cfg.MODEL.FusionVFE.OnlineDiffusion
         contract = assert_backend_matches(normalized)
         contract.update(diffusion_frontend_preserved=False, diffusion_state='source-local XYZ point set',
-                        lidar_teacher='raw measured camera XYZ, train only', reference_depth_supervision=False)
+                        lidar_teacher='raw measured camera XYZ, train only', reference_depth_supervision=False,
+                        state_image_sampling=dict(state_sampling))
         return contract
     baseline = cfg_from_yaml_file(str(BASELINE), EasyDict())
     previous = cfg_from_yaml_file(str(FRONTEND), EasyDict())

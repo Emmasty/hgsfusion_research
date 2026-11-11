@@ -5,6 +5,8 @@ from torch.nn import functional as F
 from matplotlib import pyplot as plt
 from mmcv.ops.modulated_deform_conv import ModulatedDeformConv2dPack as DCN
 from pcdet.models.model_utils.basic_block_2d import BasicBlock2D
+from .consistency_dsm import ConsistencyDSM
+from pcdet.utils.metric_utils import scalar_metrics_to_python
 
 class SE_Block(nn.Module):
     def __init__(self, c):
@@ -315,6 +317,14 @@ class RadarOccupancy2DV2(nn.Module):
         self.occ_loss = Focal_Loss()
         self.map_to_bev = Conv2DCollapse(model_cfg=self.model_cfg.MAP_TO_BEV,
                                         grid_size=self.grid_size)
+        consistency_cfg = self.model_cfg.get('CONSISTENCY_DSM', {})
+        self.consistency_dsm_enabled = bool(consistency_cfg.get('ENABLED', False))
+        if self.consistency_dsm_enabled:
+            if self.use_mask or self.fuse_mode != 'MUL':
+                raise ValueError('Consistency DSM requires MASK=False and FUSE_MODE=MUL')
+            self.consistency_dsm = ConsistencyDSM(
+                self.image_input_channels, point_cloud_range, consistency_cfg)
+            self.metrics = {}
         
         # self.kernel = gaussian_2d(5, 5)
     
@@ -334,6 +344,12 @@ class RadarOccupancy2DV2(nn.Module):
             radar_features = self.fuse_conv(torch.concat(feat_list, dim=1))
 
         radar_occupancy = self.pred_occupancy(radar_features) # [B, 1, 320, 320]
+        image_occupancy = None
+        gate = radar_occupancy
+        if self.consistency_dsm_enabled:
+            self.metrics = {}
+            gate, image_occupancy = self.consistency_dsm(
+                image_bev_features, radar_occupancy, batch_dict['points'])
         if self.use_mask:
             radar_ratio = self.radar_ratio.to(image_bev_features.device)
             B = radar_occupancy.shape[0]
@@ -341,7 +357,7 @@ class RadarOccupancy2DV2(nn.Module):
             batch_dict["spatial_features_occupy"] = image_bev_features * (radar_occupancy * radar_ratio + (1 - radar_ratio))
         else:
             if self.fuse_mode == 'MUL':
-                feats = image_bev_features * radar_occupancy
+                feats = image_bev_features * gate
             elif self.fuse_mode == 'SE':
                 feats = self.fuse_squeeze(self.fuse(torch.concat([image_bev_features * radar_occupancy, image_bev_features], dim=1)))
             if self.replace_image_voxel_feats:
@@ -353,6 +369,9 @@ class RadarOccupancy2DV2(nn.Module):
         if self.training:
             self.forward_ret_dict["radar_occ"] = radar_occupancy
             self.forward_ret_dict["gt_boxes"] = batch_dict["gt_boxes"]
+            if self.consistency_dsm_enabled:
+                self.forward_ret_dict['image_occ'] = image_occupancy
+                self.forward_ret_dict['dsm_gate'] = gate
 
         # plt.subplots(figsize=(5, 10), dpi=500)
         # plt.axis('off')
@@ -384,7 +403,11 @@ class RadarOccupancy2DV2(nn.Module):
         center = ((center - pcr_low) / voxel_size).floor()
         dims = (dims / voxel_size).floor()
 
-        target = torch.zeros([B, *self.grid_size], device=gt_boxes.device).permute([0, 3, 2, 1]) # b z y x
+        # The supervision consumes a binary union of XY footprints. Height
+        # slices would be discarded by the sum/clamp below; write the union
+        # directly while retaining the original rasterization and clipping.
+        # target = torch.zeros([B, *self.grid_size], device=gt_boxes.device).permute([0, 3, 2, 1])
+        target = torch.zeros([B, 1, self.grid_size[1], self.grid_size[0]], device=gt_boxes.device)
 
         for i in range(B):
             valid_gt_mask = gt_boxes[i, :, -1] > 0
@@ -397,19 +420,22 @@ class RadarOccupancy2DV2(nn.Module):
                 points_ori = torch.stack(torch.meshgrid(dx, dy, dz), dim=3).reshape([-1, 3]).to(gt_boxes.device)
                 points_ori = rotate_points_along_z(points_ori.unsqueeze(0), gt_boxes[i, idx, -2].reshape([1])).floor()
                 points = center[i, idx] + points_ori
-                points_list.append(points.squeeze())
+                points_list.append(points.reshape(-1, 3))
+            if not points_list:
+                continue
             all_points = torch.concat(points_list, dim=0)[..., [2, 1, 0]]
             all_points = all_points.clamp(min=coor_bound_low, max=coor_bound_high).long() # z y x
 
             batch_idx = torch.ones([all_points.shape[0]], device=all_points.device, dtype=torch.long) * i
-            z = all_points[:, 0]
+            # z = all_points[:, 0]  # No height dimension in the BEV target.
             y = all_points[:, 1]
             x = all_points[:, 2]
 
-            target[(batch_idx, z, y, x)] = 1
+            # target[(batch_idx, z, y, x)] = 1
+            target[(batch_idx, 0, y, x)] = 1
         
         # target = target.permute([0, 1, 3, 2])
-        target = target.sum(dim=1).clamp(max=1).unsqueeze(1)
+        # target = target.sum(dim=1).clamp(max=1).unsqueeze(1)
 
         # blurred_target = gauss_blur(target, self.kernel.to(target.device))
 
@@ -427,4 +453,25 @@ class RadarOccupancy2DV2(nn.Module):
         
         # radar_occ_binary_class = torch.concat([1 - radar_occ, radar_occ], dim=1)
         loss = self.occ_loss(labels=target, preds=radar_occ)
+        if getattr(self, 'consistency_dsm_enabled', False):
+            image_occ = self.forward_ret_dict['image_occ']
+            image_loss = self.occ_loss(labels=target, preds=image_occ)
+            weighted_image_loss = self.consistency_dsm.image_loss_weight * image_loss
+            if self.consistency_dsm.metrics:
+                # Reuse the existing target; no second rasterization or volume.
+                with torch.no_grad():
+                    gate = self.forward_ret_dict['dsm_gate'].detach()
+                    foreground_count = target.sum().clamp_min(1)
+                    background_count = (1 - target).sum().clamp_min(1)
+                    stats = dict(self.consistency_dsm.metrics)
+                    stats.update({
+                        'dsm_radar_loss': loss.detach(),
+                        'dsm_image_loss_weighted': weighted_image_loss.detach(),
+                        'dsm_gate_foreground_mean': (gate * target).sum() / foreground_count,
+                        'dsm_gate_background_mean': (gate * (1 - target)).sum() / background_count,
+                        'dsm_image_foreground_mean': (image_occ.detach() * target).sum() / foreground_count,
+                        'dsm_image_background_mean': (image_occ.detach() * (1 - target)).sum() / background_count,
+                    })
+                self.metrics = scalar_metrics_to_python(stats)
+            loss = loss + weighted_image_loss
         return loss
