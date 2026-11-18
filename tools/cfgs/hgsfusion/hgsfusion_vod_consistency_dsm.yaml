@@ -20,10 +20,10 @@ DATA_CONFIG:
   - images
   - calib_matricies
   - gt_boxes2d
-  USE_VIRTUAL_POINTS: true
+  USE_VIRTUAL_POINTS: false
   VIRTUAL_POINT_PREFIX: mask_maskformer_with_label_k_1_gauss_k_4_uniform
   ONLINE_DIFFUSION: true
-  ONLINE_FOREGROUND_FROM_RHGM: true
+  ONLINE_FOREGROUND_FROM_RHGM: false
   LIDAR_SURFACE_SUPERVISION: false
   ONLINE_MASK_DIR: ./data/vod_radar_5frames/training/mask2former_swinL_t03
   PILOT_TRAIN_FRAMES: 0
