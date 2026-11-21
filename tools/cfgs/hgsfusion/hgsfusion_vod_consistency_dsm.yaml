@@ -1,6 +1,6 @@
-# Best state_xyz experiment baseline plus scheme E; all other settings are preserved.
-# Source-local joint XYZ diffusion; raw LiDAR point-set labels are training only.
-# Same point budget, shared Reader, image F2V, DSM, SE and detection head as the ray control.
+# RHGM-off local XYZ diffusion with RadarSupportedConsensusGate (RSC Gate).
+# Training generation and inference share one DDIM step count.
+# Original HGSFusion DSM is used when the optional RSC_GATE is disabled.
 # Diffusion starts randomly; no pilot weights. Foreground mask remains a soft condition.
 CLASS_NAMES:
 - Car
@@ -126,8 +126,7 @@ MODEL:
         GAIN_INIT: 0.1
       SAMPLES_PER_ANCHOR: 4
       MAX_ANCHORS: 256
-      STEPS_TRAIN: 4
-      STEPS_EVAL: 8
+      STEPS: 4
       MAX_RESIDUAL_M: 3.0
       LIDAR_PIXEL_RADIUS: 2
       DEPTH_WEIGHT: 0.0
@@ -276,9 +275,9 @@ MODEL:
       RADAR_INPUT_CHANNELS: 128
       USE_OCC_LOSS: true
       USE_ASPP: true
-      # Scheme E: signed cross-modal consensus with measured radar support.
-      # Use --pretrained_model for an old checkpoint; --ckpt resumes scheme E.
-      CONSISTENCY_DSM:
+      # Radar-supported cross-modal consensus residual gate; distinct from HGSFusion DSM.
+      # Historical ConsistencyDSM parameter names remain checkpoint-compatible.
+      RSC_GATE:
         ENABLED: true
         ALPHA: 0.25
         SUPPORT_FLOOR: 0.25

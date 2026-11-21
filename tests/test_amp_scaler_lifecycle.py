@@ -74,6 +74,38 @@ class TrackingScaler:
 
 
 class ScalerLifecycleTests(unittest.TestCase):
+    def test_backward_oom_logs_frame_and_allocator_context_and_reraises(self):
+        model = torch.nn.Linear(1, 1)
+        optimizer = torch.optim.SGD(model.parameters(), lr=.01)
+        batch = {'batch_size': 1, 'frame_id': ['oom-frame']}
+        failure = RuntimeError('CUDA out of memory. simulated backward failure')
+        scaler = mock.Mock()
+        scaler.scale.return_value.backward.side_effect = failure
+        logger = mock.Mock()
+        mib = 1024**2
+        with mock.patch.multiple(torch.cuda,
+                is_available=mock.Mock(return_value=True),
+                current_device=mock.Mock(return_value=1),
+                mem_get_info=mock.Mock(return_value=(128 * mib, 1024 * mib)),
+                memory_allocated=mock.Mock(return_value=128 * mib),
+                memory_reserved=mock.Mock(return_value=256 * mib),
+                max_memory_allocated=mock.Mock(return_value=384 * mib),
+                max_memory_reserved=mock.Mock(return_value=512 * mib),
+                memory_summary=mock.Mock(return_value='simulated allocator summary')):
+            with self.assertRaises(RuntimeError) as raised:
+                train_utils.train_one_epoch(model, optimizer, [batch],
+                    lambda model, batch: (model(torch.ones(1, 1)).square().mean(), {}, {}),
+                    mock.Mock(), accumulated_iter=0, optim_cfg=EasyDict(GRAD_NORM_CLIP=10),
+                    rank=1, tbar=mock.Mock(), total_it_each_epoch=1,
+                    dataloader_iter=iter([batch]), cur_epoch=1, logger=logger, scaler=scaler)
+        self.assertIs(raised.exception, failure)
+        context = next(call.args for call in logger.error.call_args_list
+                       if call.args[0].startswith('CUDA OOM context:'))
+        self.assertEqual(context[1:6], (1, 1, 2, 1, ['oom-frame']))
+        self.assertEqual(context[-1], .625)
+        self.assertTrue(any(call.args[-1] == 'simulated allocator summary'
+                            for call in logger.error.call_args_list))
+
     def test_checkpoint_is_published_only_after_a_complete_save(self):
         with tempfile.TemporaryDirectory() as directory:
             base = str(Path(directory) / 'checkpoint_epoch_1')

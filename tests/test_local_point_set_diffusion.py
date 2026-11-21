@@ -137,6 +137,25 @@ class PointSetTests(unittest.TestCase):
         self.assertGreater(sum(float(p.grad.abs().sum()) for p in model.denoiser.parameters() if p.grad is not None), 0.)
         self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all() for p in reader.reliability.parameters()))
 
+    def test_shared_steps_reach_actual_train_and_eval_sampler_and_legacy_still_loads(self):
+        cfg = point_config(IMAGE_DROPOUT=0.)
+        cfg.pop('STEPS_TRAIN')
+        cfg.pop('STEPS_EVAL')
+        cfg.STEPS = 4
+        model = OnlineRadarDiffusion(cfg, [0, -25.6, -3, 51.2, 25.6, 2])
+        namespace = model._point_set_frame.__func__.__globals__
+        sampler = mock.Mock(wraps=namespace['sample_point_set'])
+        with mock.patch.dict(namespace, sample_point_set=sampler):
+            for training in (True, False):
+                model.train(training)
+                model(batch_with_cloud())
+        self.assertEqual([call.args[6] for call in sampler.call_args_list], [4, 4])
+        legacy = build()
+        self.assertEqual((legacy.steps_train, legacy.steps_eval), (4, 8))
+        cfg.STEPS_EVAL = 8
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            OnlineRadarDiffusion(cfg, [0, -25.6, -3, 51.2, 25.6, 2])
+
     def test_empty_lidar_has_zero_loss_not_negative_labels_and_still_ddp_safe(self):
         model = build().train()
         batch = batch_with_cloud()

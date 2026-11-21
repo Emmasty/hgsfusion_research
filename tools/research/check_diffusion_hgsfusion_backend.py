@@ -20,29 +20,71 @@ STATE_CONFIG_SHA256 = 'a7b79de6e66d6d75ee8643280fcb8816eb6d6ade03a8b0adce8a913ba
 
 
 def assert_backend_matches(cfg):
-    consistency = cfg.MODEL.FusionVFE.RadarOccupancy.get('CONSISTENCY_DSM')
-    if consistency is not None:
-        # This ablation changes DSM only, relative to the recorded best state
-        # experiment. Do not silently permit a static generator or a new LR.
+    visual = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('RADAR_QUERY_VISUAL_RESIDUAL')
+    if visual is not None:
+        normalized = copy.deepcopy(cfg)
+        normalized.MODEL.FusionVFE.RadarBackbone.READER.pop('RADAR_QUERY_VISUAL_RESIDUAL')
+        assert not cfg.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM
+        assert cfg.MODEL.FusionVFE.RadarBackbone.READER.SHARED_POINT_ENCODER
+        reference = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml'), EasyDict())
+        for key in ('ROOT_DIR', 'LOCAL_RANK', 'TAG', 'EXP_GROUP_PATH'):
+            normalized.pop(key, None)
+        assert normalized == reference, 'Radar-query recipe changes more than the measured-point adapter'
+        contract = assert_backend_matches(normalized)
+        contract.update(radar_query_visual_residual=dict(visual),
+                        radar_query_base_config_equal=True,
+                        state_experiment_except_declared_changes_equal=False)
+        return contract
+    occupancy = cfg.MODEL.FusionVFE.RadarOccupancy
+    assert not ('RSC_GATE' in occupancy and 'CONSISTENCY_DSM' in occupancy), 'Use one gate config name'
+    gate_key = 'RSC_GATE' if 'RSC_GATE' in occupancy else 'CONSISTENCY_DSM'
+    gate_config = occupancy.get(gate_key)
+    if gate_config is not None:
+        # Historical state recipe remains immutable. New recipes may explicitly
+        # change only raw-input routing and use a shared DDIM sampling schedule.
         assert hashlib.sha256(STATE_CONFIG.read_bytes()).hexdigest() == STATE_CONFIG_SHA256
         normalized = copy.deepcopy(cfg)
-        normalized.MODEL.FusionVFE.RadarOccupancy.pop('CONSISTENCY_DSM')
+        normalized.MODEL.FusionVFE.RadarOccupancy.pop(gate_key)
         for key in ('ROOT_DIR', 'LOCAL_RANK', 'TAG', 'EXP_GROUP_PATH'):
-            normalized.pop(key, None)  # Runtime metadata, not experiment settings.
+            normalized.pop(key, None)
         reference = cfg_from_yaml_file(str(STATE_CONFIG), EasyDict())
-        assert normalized == reference, 'Consistency DSM must preserve every non-DSM state experiment setting'
-        assert isinstance(consistency.ENABLED, bool)
-        assert set(consistency) <= {
+        recorded_equal = normalized == reference
+        changes = {}
+        if gate_key == 'RSC_GATE':
+            for key in ('USE_VIRTUAL_POINTS', 'ONLINE_FOREGROUND_FROM_RHGM'):
+                value = normalized.DATA_CONFIG[key]
+                assert isinstance(value, bool)
+                expected = reference.DATA_CONFIG[key]
+                if value != expected:
+                    changes['DATA_CONFIG.' + key] = dict(recorded=expected, current=value)
+                normalized.DATA_CONFIG[key] = expected
+            online = normalized.MODEL.FusionVFE.OnlineDiffusion
+            if 'STEPS' in online:
+                assert 'STEPS_TRAIN' not in online and 'STEPS_EVAL' not in online
+                steps = online.pop('STEPS')
+                assert isinstance(steps, int) and not isinstance(steps, bool) and 2 <= steps <= 100
+                recorded = reference.MODEL.FusionVFE.OnlineDiffusion
+                changes['diffusion_sampling_steps'] = dict(
+                    recorded=dict(train=recorded.STEPS_TRAIN, eval=recorded.STEPS_EVAL),
+                    current=dict(train=steps, eval=steps))
+                online.STEPS_TRAIN, online.STEPS_EVAL = recorded.STEPS_TRAIN, recorded.STEPS_EVAL
+        assert normalized == reference, (
+            'RSC Gate must preserve every non-DSM state experiment setting except declared input flags and shared steps')
+        assert isinstance(gate_config.ENABLED, bool)
+        assert set(gate_config) <= {
             'ENABLED', 'ALPHA', 'SUPPORT_FLOOR', 'SUPPORT_KERNEL',
             'IMAGE_LOSS_WEIGHT', 'WARMUP_EPOCHS', 'TRANSITION_EPOCHS', 'LOG_INTERVAL'}
         contract = assert_backend_matches(normalized)
-        contract.update(consistency_dsm=dict(consistency),
-                        state_experiment_except_dsm_config_equal=True,
+        contract.update(rsc_gate=dict(gate_config),
+                        gate_type='RadarSupportedConsensusGate',
+                        state_experiment_except_dsm_config_equal=recorded_equal,
+                        state_experiment_except_declared_changes_equal=True,
+                        declared_state_changes=changes,
                         original_model_config_equal=False,
                         original_backend_except_reader_config_equal=False,
                         original_backend_except_reader_and_image_depth_config_equal=False)
-        if consistency.ENABLED:
-            contract['occupancy'] = 'RadarOccupancy2DV2/ASPP/focal + consistency residual DSM'
+        if gate_config.ENABLED:
+            contract['occupancy'] = 'RadarOccupancy2DV2/ASPP/focal + RadarSupportedConsensusGate'
         return contract
     if cfg.MODEL.FusionVFE.OnlineDiffusion.get('X0_TARGET') == 'lidar_local_xyz_set':
         # The XYZ experiment changes the frontend and its label source only.

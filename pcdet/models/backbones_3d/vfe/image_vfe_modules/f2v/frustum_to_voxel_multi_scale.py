@@ -58,8 +58,17 @@ class FrustumToVoxelMultiScale(nn.Module):
     def sample_and_project_feature(self, grid, feature, weight, bias):
         if not self.use_depth:
             feature = feature.unsqueeze(2)
-        sampled = self.sampler(input_features=feature, grid=grid).permute(0, 1, 4, 3, 2)
-        return F.conv3d(sampled, weight, bias=bias)
+        sampled = self.sampler(input_features=feature, grid=grid)
+        # A 1x1x1 convolution is a per-voxel matrix multiplication. Project
+        # before permuting XYZ to ZYX to avoid cuDNN's large temporary buffers
+        # for the non-contiguous sampled volume (also rebuilt in backward).
+        projected = torch.matmul(weight[:, :, 0, 0, 0], sampled.flatten(2))
+        if bias is not None:
+            projected = projected + bias.to(projected.dtype).view(1, -1, 1)
+        projected = projected.view(sampled.shape[0], weight.shape[0], *sampled.shape[2:])
+        # The concat accumulator mutates its first checkpoint output. Return
+        # owned storage instead of a view of CheckpointFunction's output.
+        return projected.permute(0, 1, 4, 3, 2).contiguous()
 
     def sample_depth_and_project_feature(self, grid, feature, depth_logits, weight, bias):
         if depth_logits.shape[-2:] != feature.shape[-2:]:

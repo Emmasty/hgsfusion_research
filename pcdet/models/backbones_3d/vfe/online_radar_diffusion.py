@@ -111,8 +111,14 @@ class OnlineRadarDiffusion(nn.Module):
         self.schedule = DepthSchedule()
         self.samples_per_anchor = int(config.get('SAMPLES_PER_ANCHOR', 4))
         self.max_anchors = int(config.get('MAX_ANCHORS', 256))
-        self.steps_train = int(config.get('STEPS_TRAIN', 4))
-        self.steps_eval = int(config.get('STEPS_EVAL', 8))
+        if 'STEPS' in config:
+            if 'STEPS_TRAIN' in config or 'STEPS_EVAL' in config:
+                raise ValueError('Use shared STEPS or legacy STEPS_TRAIN/STEPS_EVAL, not both')
+            self.steps_train = self.steps_eval = int(config['STEPS'])
+        else:
+            # Preserve historical experiment configs, including their 4/8 schedules.
+            self.steps_train = int(config.get('STEPS_TRAIN', 4))
+            self.steps_eval = int(config.get('STEPS_EVAL', 8))
         self.max_residual_m = float(config.get('MAX_RESIDUAL_M', 3.0))
         self.pixel_radius = int(config.get('LIDAR_PIXEL_RADIUS', 2))
         self.depth_weight = float(config.get('DEPTH_WEIGHT', 0.1))

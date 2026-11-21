@@ -1,4 +1,4 @@
-"""CPU functional checks for scheme E, including the actual DSM integration."""
+"""CPU checks for RSC Gate, historical checkpoints and occupancy integration."""
 import ast
 import copy
 import io
@@ -22,8 +22,8 @@ from pcdet.utils.metric_utils import scalar_metrics_to_python
 
 ROOT = Path(__file__).resolve().parents[1]
 DSM_PATH = 'pcdet/models/backbones_3d/vfe/radar_occupancy_2d_v2.py'
-ConsistencyDSM = load_module('consistency_dsm_test',
-    'pcdet/models/backbones_3d/vfe/consistency_dsm.py').ConsistencyDSM
+RadarSupportedConsensusGate = load_module('consistency_dsm_test',
+    'pcdet/models/backbones_3d/vfe/radar_supported_consensus_gate.py').RadarSupportedConsensusGate
 BasicBlock2D = load_module('consistency_basic_block_test',
     'pcdet/models/model_utils/basic_block_2d.py').BasicBlock2D
 
@@ -33,7 +33,7 @@ def occupancy_class(source):
     nodes = [node for node in ast.parse(source).body
              if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
     namespace = dict(torch=torch, nn=nn, np=np, F=F, BasicBlock2D=BasicBlock2D,
-                     ConsistencyDSM=ConsistencyDSM,
+                     RadarSupportedConsensusGate=RadarSupportedConsensusGate,
                      scalar_metrics_to_python=scalar_metrics_to_python)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), DSM_PATH, 'exec'), namespace)
     return namespace['RadarOccupancy2DV2']
@@ -47,7 +47,7 @@ def config(enabled=True):
     return EasyDict(RADAR_INPUT_CHANNELS=128, IMAGE_INPUT_CHANNELS=128, USE_ASPP=True,
         MAP_TO_BEV=EasyDict(NUM_BEV_FEATURES=128,
             ARGS=EasyDict(kernel_size=1, stride=1, bias=False)),
-        CONSISTENCY_DSM=EasyDict(ENABLED=enabled, LOG_INTERVAL=1))
+        RSC_GATE=EasyDict(ENABLED=enabled, LOG_INTERVAL=1))
 
 
 def make_points(rows):
@@ -68,7 +68,7 @@ def batch():
                                [[5., 1., 0., 2., 2., 1., 0., 2.]]]))
 
 
-class ConsistencyDSMTests(unittest.TestCase):
+class RadarSupportedConsensusGateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(2)
@@ -76,16 +76,16 @@ class ConsistencyDSMTests(unittest.TestCase):
     def test_signed_consensus_truth_table_bounds_and_gradients(self):
         radar = torch.tensor([.9, .1, .9, .9, .5], requires_grad=True)
         image = torch.tensor([.9, .1, .1, .4, .5], requires_grad=True)
-        score = ConsistencyDSM.signed_consensus(radar, image)
+        score = RadarSupportedConsensusGate.signed_consensus(radar, image)
         torch.testing.assert_close(score, torch.tensor([.64, -.64, 0., 0., 0.]))
         score.sum().backward()
         torch.testing.assert_close(radar.grad, torch.tensor([1.6, 1.6, 0., 0., 0.]))
         torch.testing.assert_close(image.grad, radar.grad)
-        value = ConsistencyDSM.signed_consensus(torch.rand(10000), torch.rand(10000))
+        value = RadarSupportedConsensusGate.signed_consensus(torch.rand(10000), torch.rand(10000))
         self.assertLessEqual(float(value.abs().max()), 1.)
 
     def test_support_excludes_generated_copies_invalid_and_other_frames(self):
-        module = ConsistencyDSM(128, BOUNDS, {'SUPPORT_KERNEL': 1})
+        module = RadarSupportedConsensusGate(128, BOUNDS, {'SUPPORT_KERNEL': 1})
         reference = torch.zeros(2, 1, 6, 8)
         points = make_points([[0, 3.2, .2, 0, 1, 1], [0, 3.2, .2, 0, 1, 1],
             [0, 6.2, .2, 0, 0, 1], [0, 5.2, .2, 0, 0, 0],
@@ -105,7 +105,7 @@ class ConsistencyDSMTests(unittest.TestCase):
         self.assertEqual(float(support[0, 0, 1, 3]), 1.)
 
     def test_local_support_is_binary_and_spatially_bounded(self):
-        module = ConsistencyDSM(128, [0, 0, -1, 13, 11, 1], {})
+        module = RadarSupportedConsensusGate(128, [0, 0, -1, 13, 11, 1], {})
         points = make_points([[0, 6.5, 5.5, 0, 1, 1]])
         support = module.observation_support(points.repeat(10, 1), torch.zeros(1, 1, 11, 13))
         self.assertEqual(int((support == 1).sum()), 25)
@@ -114,7 +114,7 @@ class ConsistencyDSMTests(unittest.TestCase):
     def test_head_rng_initialization_progress_and_checkpoint_roundtrip(self):
         torch.manual_seed(93)
         rng = torch.get_rng_state().clone()
-        module = ConsistencyDSM(128, BOUNDS, {})
+        module = RadarSupportedConsensusGate(128, BOUNDS, {})
         self.assertTrue(torch.equal(torch.get_rng_state(), rng))
         self.assertEqual(sum(p.numel() for p in module.image_head.parameters()), 4545)
         image = torch.randn(1, 128, 6, 8)
@@ -134,7 +134,7 @@ class ConsistencyDSMTests(unittest.TestCase):
         saved = io.BytesIO()
         torch.save(module.state_dict(), saved)
         saved.seek(0)
-        restored = ConsistencyDSM(128, BOUNDS, {}).eval()
+        restored = RadarSupportedConsensusGate(128, BOUNDS, {}).eval()
         restored.load_state_dict(torch.load(saved))
         self.assertEqual(float(restored.blend), .5)
         for a, b in zip(expected, restored(image, radar, points)):
@@ -215,11 +215,11 @@ class ConsistencyDSMTests(unittest.TestCase):
 
     def test_training_loop_updates_schedule_and_saved_eval_gate(self):
         model = nn.Linear(1, 1)
-        dsm = ConsistencyDSM(128, BOUNDS, {})
+        dsm = RadarSupportedConsensusGate(128, BOUNDS, {})
         # Register it so actual checkpoint_state includes the blend buffer.
         model.add_module('dsm', dsm)
         model.fusion_vfe = SimpleNamespace(radar_occupancy=SimpleNamespace(
-            consistency_dsm_enabled=True, consistency_dsm=dsm))
+            rsc_gate_enabled=True, rsc_gate=dsm))
         seen = []
 
         def model_func(model, batch):
@@ -250,10 +250,64 @@ class ConsistencyDSMTests(unittest.TestCase):
                 scaler=TrackingScaler(enabled=False))
             self.assertEqual(seen, [1., 1.])
 
-    def test_scheme_config_changes_only_dsm(self):
+    def test_legacy_config_and_checkpoint_keep_identical_gate_and_keys(self):
+        canonical_cfg = config()
+        legacy_cfg = copy.deepcopy(canonical_cfg)
+        legacy_cfg.CONSISTENCY_DSM = legacy_cfg.pop('RSC_GATE')
+        torch.manual_seed(91)
+        old = Occupancy(legacy_cfg, BOUNDS, [1., 1., 1.]).eval()
+        old.consistency_dsm.set_training_progress(3.5)
+        with torch.no_grad():
+            old.consistency_dsm.image_head[-1].weight.normal_(std=.1)
+        current = Occupancy(canonical_cfg, BOUNDS, [1., 1., 1.]).eval()
+        current.load_state_dict(old.state_dict(), strict=True)
+        self.assertIs(current.rsc_gate, current.consistency_dsm)
+        self.assertEqual(type(current.rsc_gate).__name__, 'RadarSupportedConsensusGate')
+        self.assertTrue(any(k.startswith('consistency_dsm.') for k in current.state_dict()))
+        self.assertFalse(any(k.startswith('rsc_gate.') for k in current.state_dict()))
+        data = batch()
+        torch.testing.assert_close(old(copy.deepcopy(data))['spatial_features'],
+                                   current(copy.deepcopy(data))['spatial_features'], rtol=0, atol=0)
+        mixed = copy.deepcopy(canonical_cfg)
+        mixed.CONSISTENCY_DSM = copy.deepcopy(mixed.RSC_GATE)
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            Occupancy(mixed, BOUNDS, [1., 1., 1.])
+
+    def test_renamed_gate_matches_historical_implementation_outputs_and_gradients(self):
+        source = subprocess.check_output(['git', 'show',
+            '85ae588:pcdet/models/backbones_3d/vfe/consistency_dsm.py'], cwd=ROOT, text=True)
+        namespace = {}
+        exec(compile(source, '<historical consistency gate>', 'exec'), namespace)
+        old = namespace['ConsistencyDSM'](128, BOUNDS, {})
+        with torch.no_grad():
+            old.image_head[-1].weight.normal_(std=.1)
+        old.set_training_progress(3.5)
+        current = RadarSupportedConsensusGate(128, BOUNDS, {})
+        current.load_state_dict(old.state_dict(), strict=True)
+        image, radar = torch.randn(1, 128, 6, 8), torch.rand(1, 1, 6, 8)
+        points = make_points([[0, 3, 0, 0, 1, 1]])
+        results = []
+        for model in (old, current):
+            x, r = image.clone().requires_grad_(), radar.clone().requires_grad_()
+            gate, probability = model(x, r, points)
+            (gate.square().mean() + probability.square().mean()).backward()
+            results.append((gate, probability, x.grad, r.grad,
+                            {name: p.grad for name, p in model.named_parameters()}))
+        for a, b in zip(results[0][:4], results[1][:4]):
+            torch.testing.assert_close(a, b, rtol=0, atol=0)
+        for name, gradient in results[0][4].items():
+            torch.testing.assert_close(gradient, results[1][4][name], rtol=0, atol=0)
+
+    def test_current_recipe_declares_gate_input_routing_and_shared_steps(self):
         old = cfg_from_yaml_file(str(ROOT / 'output/cfgs/hgsfusion/hgsfusion_vod_state_point_set_diffusion/state_xyz_full_20261101-153019/hgsfusion_vod_state_point_set_diffusion.yaml'), EasyDict())
         new = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml'), EasyDict())
-        scheme = new.MODEL.FusionVFE.RadarOccupancy.pop('CONSISTENCY_DSM')
+        scheme = new.MODEL.FusionVFE.RadarOccupancy.pop('RSC_GATE')
+        old.DATA_CONFIG.USE_VIRTUAL_POINTS = False
+        old.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM = False
+        online = old.MODEL.FusionVFE.OnlineDiffusion
+        online.pop('STEPS_TRAIN')
+        online.pop('STEPS_EVAL')
+        online.STEPS = 4
         self.assertEqual(new, old)
         self.assertTrue(scheme.ENABLED)
         self.assertEqual(scheme.ALPHA, .25)

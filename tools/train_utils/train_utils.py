@@ -7,6 +7,7 @@ import glob
 from contextlib import nullcontext
 from torch.nn.utils import clip_grad_norm_
 from pcdet.utils import common_utils, commu_utils
+from .radar_query_finetune import enforce_finetune_state
 
 
 def _trainable_grad_summary(module):
@@ -14,7 +15,8 @@ def _trainable_grad_summary(module):
     parameters = [param for param in module.parameters() if param.requires_grad]
     grad_norms = [torch.linalg.vector_norm(param.grad.detach().float())
                   for param in parameters if param.grad is not None]
-    norm = float(torch.linalg.vector_norm(torch.stack(grad_norms))) if grad_norms else float('nan')
+    norm = (float(torch.linalg.vector_norm(torch.stack(grad_norms))) if grad_norms else
+            (0.0 if not parameters else float('nan')))
     return norm, len(parameters) - len(grad_norms), len(parameters)
 
 
@@ -70,10 +72,12 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             tb_log.add_scalar('meta_data/learning_rate', cur_lr, accumulated_iter)
 
         model.train()
-        if getattr(occupancy, 'consistency_dsm_enabled', False):
+        enforce_finetune_state(unwrapped_model)
+        if (getattr(occupancy, 'rsc_gate_enabled', False) and
+                not getattr(unwrapped_model, '_keep_rsc_gate_state', False)):
             # Batch-end epoch progress makes the epoch-5 checkpoint fully
             # transitioned. The saved blend also controls standalone evaluation.
-            occupancy.consistency_dsm.set_training_progress(
+            occupancy.rsc_gate.set_training_progress(
                 (cur_epoch or 0) + (cur_it + 1) / total_it_each_epoch)
         if online_diffusion is not None:
             online_diffusion.supervision_step = unwrapped_model.successful_optimizer_steps
@@ -135,11 +139,21 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             tb_dict['successful_optimizer_steps'] = unwrapped_model.successful_optimizer_steps
         except RuntimeError as exc:
             if logger is not None and torch.cuda.is_available() and 'out of memory' in str(exc).lower():
+                free_memory, total_memory = torch.cuda.mem_get_info()
+                reserved_memory = torch.cuda.memory_reserved()
                 logger.error('CUDA OOM: allocated %.2f GiB, reserved %.2f GiB, peak allocated %.2f GiB, peak reserved %.2f GiB',
                              torch.cuda.memory_allocated() / 1024**3,
-                             torch.cuda.memory_reserved() / 1024**3,
+                             reserved_memory / 1024**3,
                              torch.cuda.max_memory_allocated() / 1024**3,
                              torch.cuda.max_memory_reserved() / 1024**3)
+                logger.error('CUDA OOM context: rank %d, device %d, epoch %d, iteration %d, '
+                             'frames %s; free %.2f GiB, total %.2f GiB, '
+                             'memory outside this PyTorch allocator %.2f GiB',
+                             rank, torch.cuda.current_device(), (cur_epoch or 0) + 1, cur_it + 1,
+                             batch.get('frame_id'), free_memory / 1024**3, total_memory / 1024**3,
+                             (total_memory - free_memory - reserved_memory) / 1024**3)
+                logger.error('CUDA allocator state after exception unwinding:\n%s',
+                             torch.cuda.memory_summary(abbreviated=True))
             raise
 
         if rank == 0 and logger is not None and cur_it == start_it and torch.cuda.is_available():
@@ -270,6 +284,12 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                                     tb_dict['diffusion_surface_coefficient'], tb_dict['diffusion_surface_aux_loss'],
                                     tb_dict['diffusion_surface_rmse_m'], tb_dict['diffusion_surface_depth_uncertainty_m'],
                                     tb_dict.get('reader_quality_surface_count', 0))
+                    if 'rqvr_raw_points' in tb_dict:
+                        logger.info('Radar-query residual: raw %d, valid %.3f, active %.3f; '
+                                    'gate %.4f, gain %.4f, residual/base norm %.4f',
+                                    tb_dict['rqvr_raw_points'], tb_dict['rqvr_valid_fraction'],
+                                    tb_dict['rqvr_active_fraction'], tb_dict['rqvr_gate_mean'],
+                                    tb_dict['rqvr_gain'], tb_dict['rqvr_residual_ratio'])
                     if 'pillar_generated_points' in tb_dict:
                         logger.info(
                             'Pillar inputs: real %d, generated %d; cells real %d, generated %d, '

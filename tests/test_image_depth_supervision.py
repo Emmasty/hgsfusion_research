@@ -42,6 +42,8 @@ Sampler = definition(F2V + 'sampler.py', 'Sampler', dict(torch=torch, nn=nn, F=F
 Projection = definition(F2V + 'frustum_to_voxel_multi_scale.py', 'FrustumToVoxelMultiScale',
     dict(torch=torch, nn=nn, F=F, checkpoint=checkpoint,
          reflect_image_sampling_grid=reflect_image_sampling_grid))
+Collapse = definition('pcdet/models/backbones_3d/vfe/radar_occupancy_2d_v2.py',
+                      'Conv2DCollapse', dict(torch=torch, nn=nn, F=F))
 
 
 class ImageDepthTests(unittest.TestCase):
@@ -151,6 +153,62 @@ class ImageDepthTests(unittest.TestCase):
                 b = [p.grad for p in parameters]
                 for actual_grad, expected_grad in zip(a, b):
                     torch.testing.assert_close(actual_grad, expected_grad, rtol=2e-5, atol=1e-6)
+
+    def test_depth_disabled_projection_matches_conv3d_output_and_gradients(self):
+        for use_checkpoint in (False, True):
+            with self.subTest(checkpoint=use_checkpoint):
+                torch.manual_seed(42)
+                model = Projection.__new__(Projection)
+                nn.Module.__init__(model)
+                model.use_depth = False
+                model.use_checkpoint = use_checkpoint
+                model.sampler = Sampler()
+                model.channel_reduce = nn.Sequential(nn.Conv3d(4, 3, 1).double(),
+                                                     nn.Identity(), nn.Identity())
+                features = [torch.randn(1, 2, 4, 5, dtype=torch.double, requires_grad=True),
+                            torch.randn(1, 2, 2, 3, dtype=torch.double, requires_grad=True)]
+                grid = (torch.rand(1, 3, 2, 2, 3, dtype=torch.double) * 3 - 1.5).requires_grad_()
+                sampled = [model.sampler(feature.unsqueeze(2), grid).permute(0, 1, 4, 3, 2)
+                           for feature in features]
+                conv = model.channel_reduce[0]
+                expected = F.conv3d(torch.cat(sampled, 1), conv.weight, conv.bias)
+                actual = model.sample_and_project_concat(grid, *features)
+                torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+                parameters = features + [grid, conv.weight, conv.bias]
+                actual.square().mean().backward()
+                actual_gradients = [p.grad.detach().clone() for p in parameters]
+                for parameter in parameters:
+                    parameter.grad = None
+                expected.square().mean().backward()
+                for actual_grad, parameter in zip(actual_gradients, parameters):
+                    self.assertTrue(torch.isfinite(actual_grad).all())
+                    torch.testing.assert_close(actual_grad, parameter.grad, rtol=1e-12, atol=1e-12)
+
+    def test_split_bev_collapse_matches_wide_convolution_and_gradients(self):
+        for chunk in (1, 2, 8):
+            with self.subTest(chunk=chunk):
+                torch.manual_seed(42)
+                model = Collapse.__new__(Collapse)
+                nn.Module.__init__(model)
+                model.block = nn.Module()
+                model.block.conv = nn.Conv2d(5 * 3, 4, 1).double()
+                model.block.bn = nn.Identity()
+                model.block.relu = nn.ReLU()
+                # Non-divisible chunk size and non-contiguous voxel layout.
+                voxels = torch.randn(2, 5, 4, 6, 3, dtype=torch.double).permute(0, 1, 4, 2, 3)
+                voxels = voxels.detach().requires_grad_()
+                conv = model.block.conv
+                expected = F.relu(F.conv2d(voxels.flatten(1, 2), conv.weight, conv.bias))
+                actual = model.collapse_in_channel_chunks(voxels, channel_chunk_size=chunk)
+                torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+                parameters = (voxels, conv.weight, conv.bias)
+                actual.square().mean().backward()
+                actual_gradients = [p.grad.detach().clone() for p in parameters]
+                for parameter in parameters:
+                    parameter.grad = None
+                expected.square().mean().backward()
+                for actual_grad, parameter in zip(actual_gradients, parameters):
+                    torch.testing.assert_close(actual_grad, parameter.grad, rtol=1e-12, atol=1e-12)
 
     def test_depth_ffn_exposes_attention_features_and_reads_lidar_only_during_training(self):
         class TinyDDN(nn.Module):

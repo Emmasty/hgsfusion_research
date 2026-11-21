@@ -20,7 +20,8 @@ class SourceAwarePillarFeatureNet(nn.Module):
     SHARED_FEATURES = 31  # generated-layout evidence plus the original two type bits
 
     def __init__(self, num_filters, pillar_size, pc_range, gate_init=0.1, quality_config=None,
-                 shared_point_encoder=False, generated_pooling='weighted_mean', include_foreground=False):
+                 shared_point_encoder=False, generated_pooling='weighted_mean', include_foreground=False,
+                 visual_residual=None):
         super().__init__()
         if not num_filters or not 0 < gate_init < 1:
             raise ValueError('num_filters must be nonempty and 0 < gate_init < 1')
@@ -77,6 +78,9 @@ class SourceAwarePillarFeatureNet(nn.Module):
             nn.Linear(self.out_channels, self.out_channels))
         nn.init.zeros_(self.pillar_gate[-1].weight)
         nn.init.constant_(self.pillar_gate[-1].bias, math.log(gate_init / (1 - gate_init)))
+        self.radar_query_visual_residual = visual_residual
+        if visual_residual is not None and not self.shared_point_encoder:
+            raise ValueError('Radar-query residual requires the shared point encoder')
         self.metrics = {}
         self.quality_loss = None
 
@@ -301,7 +305,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         return (points[valid, :3], real[valid], real_features, generated_features,
                 geometry, inverse_source_count)
 
-    def encode_pillars(self, points_list, groups):
+    def encode_pillars(self, points_list, groups, visual_context=None):
         """Return differentiable features and union [batch,y,x] coordinates.
 
         Discrete membership uses native torch indexing. Coordinates remain in
@@ -334,6 +338,33 @@ class SourceAwarePillarFeatureNet(nn.Module):
         else:
             real_encoded = self.real_encoder(real_input)
             generated_encoded = self.generated_encoder(generated_input)
+        visual_metrics = {}
+        if self.radar_query_visual_residual is not None:
+            if visual_context is None:
+                raise ValueError('Radar-query Reader requires image/calibration context')
+            pieces = real_encoded.split([len(frame[2]) for frame in frames])
+            enhanced = []
+            totals = {}
+            for b, (points, features) in enumerate(zip(points_list, pieces)):
+                valid = (torch.isfinite(points[:, :3]).all(1) &
+                         (points[:, :3] >= self.pc_range[:3]).all(1) &
+                         (points[:, :3] < self.pc_range[3:]).all(1))
+                measured = points[valid & self._measured_mask(points)]
+                raw_index = (measured[:, -2] > .5).nonzero(as_tuple=True)[0]
+                updated = self.radar_query_visual_residual(
+                    features[raw_index], measured[raw_index], visual_context, b)
+                enhanced.append(features.index_copy(0, raw_index, updated))
+                for key, value in self.radar_query_visual_residual.metrics.items():
+                    totals[key] = totals.get(key, 0) + value
+            real_encoded = torch.cat(enhanced)
+            visual_metrics = {
+                'rqvr_raw_points': totals['points'],
+                'rqvr_valid_fraction': totals['valid_points'] / totals['points'].clamp_min(1),
+                'rqvr_active_fraction': totals['active_points'] / totals['points'].clamp_min(1),
+                'rqvr_gate_mean': totals['gate_sum'] / (totals['active_points'] * self.out_channels).clamp_min(1),
+                'rqvr_residual_ratio': (totals['residual_squared'] / totals['base_squared'].clamp_min(1e-12)).sqrt(),
+                'rqvr_gain': self.radar_query_visual_residual.gain_logit.detach().sigmoid(),
+            }
         real_features = xyz.new_zeros((count, self.out_channels)).scatter_reduce(
             0, real_index[:, None].expand_as(real_encoded), real_encoded,
             reduce='amax', include_self=True)
@@ -390,6 +421,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 'pillar_generated_only_gate_mean': generated_only_gate.mean() if len(generated_only_gate) else 0.,
                 'pillar_mixed_gate_mean': mixed_gate.mean() if len(mixed_gate) else 0.,
                 **quality_metrics,
+                **visual_metrics,
             })
         return fused, indices
 
@@ -398,5 +430,5 @@ class SourceAwarePillarFeatureNet(nn.Module):
 
         points = example['points']
         groups = example.get('diffusion_groups', [None] * len(points))
-        features, indices = self.encode_pillars(points, groups)
+        features, indices = self.encode_pillars(points, groups, example.get('visual_context'))
         return spconv.SparseConvTensor(features, indices, self.spatial_shape, len(points))

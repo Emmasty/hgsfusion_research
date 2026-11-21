@@ -5,7 +5,7 @@ from torch.nn import functional as F
 from matplotlib import pyplot as plt
 from mmcv.ops.modulated_deform_conv import ModulatedDeformConv2dPack as DCN
 from pcdet.models.model_utils.basic_block_2d import BasicBlock2D
-from .consistency_dsm import ConsistencyDSM
+from .radar_supported_consensus_gate import RadarSupportedConsensusGate
 from pcdet.utils.metric_utils import scalar_metrics_to_python
 
 class SE_Block(nn.Module):
@@ -77,12 +77,13 @@ class Conv2DCollapse(nn.Module):
 
         _, channels, heights, _, _ = voxel_features.shape
         collapsed = None
-        for channel_start in range(0, channels, channel_chunk_size):
-            channel_end = min(channel_start + channel_chunk_size, channels)
-            feature_chunk = voxel_features[:, channel_start:channel_end].flatten(1, 2)
-            weight_start = channel_start * heights
-            weight_end = channel_end * heights
-            weight = conv.weight[:, weight_start:weight_end]
+        # A separate channel slice creates a full-volume SliceBackward gradient
+        # for every chunk. Split once so backward joins chunk gradients once,
+        # avoiding repeated CxZxYxX zero-filled allocations (775 MiB at VoD size).
+        feature_chunks = voxel_features.split(channel_chunk_size, dim=1)
+        weight_chunks = conv.weight.split(channel_chunk_size * heights, dim=1)
+        for feature_chunk, weight in zip(feature_chunks, weight_chunks):
+            feature_chunk = feature_chunk.flatten(1, 2)
             part = F.conv2d(
                 feature_chunk,
                 weight,
@@ -317,17 +318,26 @@ class RadarOccupancy2DV2(nn.Module):
         self.occ_loss = Focal_Loss()
         self.map_to_bev = Conv2DCollapse(model_cfg=self.model_cfg.MAP_TO_BEV,
                                         grid_size=self.grid_size)
-        consistency_cfg = self.model_cfg.get('CONSISTENCY_DSM', {})
-        self.consistency_dsm_enabled = bool(consistency_cfg.get('ENABLED', False))
-        if self.consistency_dsm_enabled:
+        if 'RSC_GATE' in self.model_cfg and 'CONSISTENCY_DSM' in self.model_cfg:
+            raise ValueError('Configure RSC_GATE or legacy CONSISTENCY_DSM, not both')
+        gate_cfg = self.model_cfg.get('RSC_GATE', self.model_cfg.get('CONSISTENCY_DSM', {}))
+        self.rsc_gate_enabled = bool(gate_cfg.get('ENABLED', False))
+        # Preserve the registered module name so historical checkpoints load strictly.
+        self.consistency_dsm_enabled = self.rsc_gate_enabled
+        if self.rsc_gate_enabled:
             if self.use_mask or self.fuse_mode != 'MUL':
-                raise ValueError('Consistency DSM requires MASK=False and FUSE_MODE=MUL')
-            self.consistency_dsm = ConsistencyDSM(
-                self.image_input_channels, point_cloud_range, consistency_cfg)
+                raise ValueError('RSC Gate requires MASK=False and FUSE_MODE=MUL')
+            self.consistency_dsm = RadarSupportedConsensusGate(
+                self.image_input_channels, point_cloud_range, gate_cfg)
             self.metrics = {}
         
         # self.kernel = gaussian_2d(5, 5)
     
+    @property
+    def rsc_gate(self):
+        # A property avoids registering the same parameters under two state_dict prefixes.
+        return self.consistency_dsm
+
     def forward(self, batch_dict):
         batch_dict = self.map_to_bev(batch_dict)
         image_bev_features = batch_dict["spatial_features"] # [B, 128, 320, 320]
@@ -346,9 +356,9 @@ class RadarOccupancy2DV2(nn.Module):
         radar_occupancy = self.pred_occupancy(radar_features) # [B, 1, 320, 320]
         image_occupancy = None
         gate = radar_occupancy
-        if self.consistency_dsm_enabled:
+        if self.rsc_gate_enabled:
             self.metrics = {}
-            gate, image_occupancy = self.consistency_dsm(
+            gate, image_occupancy = self.rsc_gate(
                 image_bev_features, radar_occupancy, batch_dict['points'])
         if self.use_mask:
             radar_ratio = self.radar_ratio.to(image_bev_features.device)
@@ -369,7 +379,7 @@ class RadarOccupancy2DV2(nn.Module):
         if self.training:
             self.forward_ret_dict["radar_occ"] = radar_occupancy
             self.forward_ret_dict["gt_boxes"] = batch_dict["gt_boxes"]
-            if self.consistency_dsm_enabled:
+            if self.rsc_gate_enabled:
                 self.forward_ret_dict['image_occ'] = image_occupancy
                 self.forward_ret_dict['dsm_gate'] = gate
 
@@ -453,17 +463,17 @@ class RadarOccupancy2DV2(nn.Module):
         
         # radar_occ_binary_class = torch.concat([1 - radar_occ, radar_occ], dim=1)
         loss = self.occ_loss(labels=target, preds=radar_occ)
-        if getattr(self, 'consistency_dsm_enabled', False):
+        if getattr(self, 'rsc_gate_enabled', False):
             image_occ = self.forward_ret_dict['image_occ']
             image_loss = self.occ_loss(labels=target, preds=image_occ)
-            weighted_image_loss = self.consistency_dsm.image_loss_weight * image_loss
-            if self.consistency_dsm.metrics:
+            weighted_image_loss = self.rsc_gate.image_loss_weight * image_loss
+            if self.rsc_gate.metrics:
                 # Reuse the existing target; no second rasterization or volume.
                 with torch.no_grad():
                     gate = self.forward_ret_dict['dsm_gate'].detach()
                     foreground_count = target.sum().clamp_min(1)
                     background_count = (1 - target).sum().clamp_min(1)
-                    stats = dict(self.consistency_dsm.metrics)
+                    stats = dict(self.rsc_gate.metrics)
                     stats.update({
                         'dsm_radar_loss': loss.detach(),
                         'dsm_image_loss_weighted': weighted_image_loss.detach(),

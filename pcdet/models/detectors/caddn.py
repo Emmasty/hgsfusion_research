@@ -109,6 +109,12 @@ class CaDDN(Detector3DTemplate):
             if getattr(reader, 'quality_enabled', False):
                 loss = loss + reader.get_quality_loss()
                 tb_dict['loss_total'] = float(loss.detach())
+            visual = getattr(reader, 'radar_query_visual_residual', None)
+            if visual is not None:
+                # Keep adapter-only fine-tuning differentiable on an empty
+                # radar rank, without changing any numerical loss value.
+                loss = loss + sum(p.reshape(-1)[0] * 0 for p in visual.parameters()
+                                  if p.requires_grad)
             tb_dict.update(getattr(getattr(self, 'fusion_after_bev', None), 'metrics', {}))
             tb_dict.update(getattr(getattr(self.fusion_vfe.RadarVFE, 'reader', None), 'metrics', {}))
 

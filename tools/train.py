@@ -16,6 +16,7 @@ from pcdet.models import build_network, model_fn_decorator
 from pcdet.utils import common_utils
 from train_utils.optimization import build_optimizer, build_scheduler
 from train_utils.train_utils import train_model
+from train_utils.radar_query_finetune import configure_finetune
 from train_utils.epoch_eval import EpochEvaluator
 from eval_utils import eval_utils
 
@@ -30,6 +31,9 @@ def parse_config():
     parser.add_argument('--extra_tag', type=str, default='default', help='extra tag for this experiment')
     parser.add_argument('--ckpt', type=str, default=None, help='checkpoint to start from')
     parser.add_argument('--pretrained_model', type=str, default=None, help='pretrained_model')
+    parser.add_argument('--finetune_mode', choices=['none', 'adapter', 'reader_head'], default='none')
+    parser.add_argument('--keep_rsc_gate_state', action='store_true',
+                        help='keep loaded RSC Gate blend instead of restarting its schedule')
     parser.add_argument('--launcher', choices=['none', 'pytorch', 'slurm'], default='none')
     parser.add_argument('--tcp_port', type=int, default=18888, help='tcp port for distrbuted training')
     parser.add_argument('--sync_bn', action='store_true', default=False, help='whether to use sync bn')
@@ -146,6 +150,9 @@ def main():
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)
     model.cuda()
 
+    configure_finetune(model, args.finetune_mode, args.keep_rsc_gate_state)
+    logger.info('Finetune mode %s; trainable parameters %d', args.finetune_mode,
+                sum(p.numel() for p in model.parameters() if p.requires_grad))
     optimizer = build_optimizer(model, cfg.OPTIMIZATION)
     scaler = torch.cuda.amp.GradScaler(
         enabled=args.use_amp, init_scale=cfg.OPTIMIZATION.get('LOSS_SCALE_FP16', 2.0**16))

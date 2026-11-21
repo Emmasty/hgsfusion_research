@@ -4,6 +4,7 @@ import torch.nn as nn
 from spconv.pytorch import functional as fsp
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.dynamic_pillar_encoder import DynamicPillarFeatureNet
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.source_aware_pillar_encoder import SourceAwarePillarFeatureNet
+from pcdet.models.backbones_3d.vfe.pillarnet_modules.radar_query_visual_residual import RadarQueryVisualResidual
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.pcnres18 import SpMiddlePillarEncoder18
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.rpn import RPNV2
 from pcdet.models.backbones_3d.vfe.pillarnet_modules.lss_fpn import FPN_LSS
@@ -30,6 +31,9 @@ class PillarNet(nn.Module):
                 raise ValueError('source_aware reader currently supports the VoD point layout only')
             if model_cfg.READER.NUM_FILTERS[-1] != model_cfg.BACKBONE.IN_PLANES:
                 raise ValueError('Reader output channels must match backbone input channels')
+            visual_cfg = model_cfg.READER.get('RADAR_QUERY_VISUAL_RESIDUAL', {})
+            visual_residual = (RadarQueryVisualResidual(model_cfg.READER.NUM_FILTERS[-1], visual_cfg)
+                               if visual_cfg.get('ENABLED', False) else None)
             self.reader = SourceAwarePillarFeatureNet(
                 num_filters=model_cfg.READER.NUM_FILTERS,
                 pillar_size=model_cfg.READER.PILLAR_SIZE,
@@ -38,7 +42,8 @@ class PillarNet(nn.Module):
                 quality_config=model_cfg.READER.get('GEOMETRY_QUALITY', None),
                 shared_point_encoder=model_cfg.READER.get('SHARED_POINT_ENCODER', False),
                 generated_pooling=model_cfg.READER.get('GENERATED_POOLING', 'weighted_mean'),
-                include_foreground=model_cfg.READER.get('INCLUDE_FOREGROUND', False))
+                include_foreground=model_cfg.READER.get('INCLUDE_FOREGROUND', False),
+                visual_residual=visual_residual)
             return
         self.reader = DynamicPillarFeatureNet(
             num_input_features=model_cfg.READER.NUM_INPUT_FEATURES,
@@ -85,6 +90,8 @@ class PillarNet(nn.Module):
             input_dict = dict(points=points)
             if self.source_aware_reader:
                 input_dict['diffusion_groups'] = batch_dict.get('diffusion_groups', [None] * batch_size)
+                if self.reader.radar_query_visual_residual is not None:
+                    input_dict['visual_context'] = batch_dict
             sp_tensor = self.reader(input_dict)
             features_backbone = self.backbone(sp_tensor)
             if self.output_spatial_feature:

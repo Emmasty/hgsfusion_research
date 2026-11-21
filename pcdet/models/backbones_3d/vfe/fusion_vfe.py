@@ -55,6 +55,11 @@ class FusionVFE(nn.Module):
             channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
             if self.online_diffusion.denoiser.image_channels != (channels,) * ImageVFE.feature_num:
                 raise ValueError('Diffusion IMAGE_CHANNELS must match ImageVFE reduced multi-scale features')
+        visual = getattr(getattr(RadarVFE, 'reader', None), 'radar_query_visual_residual', None)
+        if visual is not None:
+            channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
+            if visual.image_channels != (channels,) * ImageVFE.feature_num:
+                raise ValueError('Radar-query IMAGE_CHANNELS must match ImageVFE features')
         if getattr(getattr(RadarVFE, 'reader', None), 'quality_enabled', False):
             if self.online_diffusion is None or not self.online_diffusion.export_quality_targets:
                 raise ValueError('Reader geometry quality requires OnlineDiffusion.EXPORT_QUALITY_TARGETS=True')

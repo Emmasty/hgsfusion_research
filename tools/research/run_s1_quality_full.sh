@@ -73,6 +73,7 @@ if point_set:
     assert not cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
 backend_contract = None
+visual = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('RADAR_QUERY_VISUAL_RESIDUAL', {})
 if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
     sys.path.insert(0, str(Path('tools/research').resolve()))
     from check_diffusion_hgsfusion_backend import assert_backend_matches, check_foreground_files
@@ -80,6 +81,10 @@ if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
     backend_contract['foreground_cache_counts'] = check_foreground_files(cfg)
 else:
     assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
+    if visual.get('ENABLED', False):
+        sys.path.insert(0, str(Path('tools/research').resolve()))
+        from check_diffusion_hgsfusion_backend import assert_backend_matches
+        backend_contract = assert_backend_matches(cfg)
 surface = cfg.MODEL.FusionVFE.OnlineDiffusion.get('SURFACE_SUPERVISION', {})
 attention = cfg.MODEL.FusionVFE.OnlineDiffusion.get('IMAGE_CROSS_ATTENTION', {})
 if attention.get('ENABLED', False):
@@ -150,11 +155,20 @@ if point_set:
             'diffusion_online/state_image_sampling.py',
             'tools/research/run_state_point_set_full.sh',
             'tools/cfgs/hgsfusion/hgsfusion_vod_state_point_set_diffusion.yaml'])
-consistency = cfg.MODEL.FusionVFE.RadarOccupancy.get('CONSISTENCY_DSM', {})
-if consistency.get('ENABLED', False):
+occupancy = cfg.MODEL.FusionVFE.RadarOccupancy
+assert not ('RSC_GATE' in occupancy and 'CONSISTENCY_DSM' in occupancy), 'Use one gate config name'
+rsc_gate = occupancy.get('RSC_GATE', occupancy.get('CONSISTENCY_DSM', {}))
+if rsc_gate.get('ENABLED', False):
     files.extend(Path(path) for path in [
+        'pcdet/models/backbones_3d/vfe/radar_supported_consensus_gate.py',
         'pcdet/models/backbones_3d/vfe/consistency_dsm.py',
         'tools/research/run_state_consistency_dsm_full.sh'])
+if visual.get('ENABLED', False):
+    files.extend(Path(path) for path in [
+        'pcdet/models/backbones_3d/vfe/pillarnet_modules/radar_query_visual_residual.py',
+        'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml',
+        'tools/research/run_radar_query_gate_full.sh'])
+files.append(Path('tools/train_utils/radar_query_finetune.py'))
 # Preserve the equivalent compute changes as well as the method changes.
 files.extend(Path(path) for path in [
     'pcdet/utils/metric_utils.py',
@@ -206,7 +220,12 @@ metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
     diffusion_x0_target=online.X0_TARGET,
     local_point_set=dict(online.get('LOCAL_POINT_SET', {})),
     state_image_sampling=dict(attention.get('STATE_SAMPLING', {})),
-    consistency_dsm=dict(consistency),
+    rsc_gate=dict(rsc_gate),
+    radar_query_visual_residual=dict(visual),
+    gate_type='RadarSupportedConsensusGate' if rsc_gate.get('ENABLED', False) else 'HGSFusion DSM',
+    diffusion_sampling_steps=dict(
+        train=online.get('STEPS', online.get('STEPS_TRAIN', 4)),
+        eval=online.get('STEPS', online.get('STEPS_EVAL', 8))),
     image_depth_supervision=bool(cfg.MODEL.FusionVFE.ImageVFE.USE_DEPTH),
     reference_depth_supervision=dict(reference),
     full_info_counts=counts, source_sha256=hashes,

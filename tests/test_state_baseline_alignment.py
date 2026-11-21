@@ -52,7 +52,13 @@ class StateBaselineAlignmentTests(unittest.TestCase):
             self.assertEqual((ROOT / path).read_text(), recorded_source(path))
         reference = cfg_from_yaml_file(str(RUN / 'hgsfusion_vod_state_point_set_diffusion.yaml'), EasyDict())
         actual = cfg_from_yaml_file(str(ROOT / DSM_CFG), EasyDict())
-        actual.MODEL.FusionVFE.RadarOccupancy.pop('CONSISTENCY_DSM')
+        actual.MODEL.FusionVFE.RadarOccupancy.pop('RSC_GATE')
+        reference.DATA_CONFIG.USE_VIRTUAL_POINTS = False
+        reference.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM = False
+        online = reference.MODEL.FusionVFE.OnlineDiffusion
+        online.pop('STEPS_TRAIN')
+        online.pop('STEPS_EVAL')
+        online.STEPS = 4
         self.assertEqual(actual, reference)
 
     def test_joint_frontend_reader_outputs_losses_gradients_and_rng_match_snapshot(self):
@@ -180,12 +186,15 @@ class StateBaselineAlignmentTests(unittest.TestCase):
         original = copy.deepcopy(cfg)
         contract = assert_backend_matches(cfg)
         self.assertEqual(cfg, original)
-        self.assertTrue(contract['state_experiment_except_dsm_config_equal'])
+        self.assertFalse(contract['state_experiment_except_dsm_config_equal'])
+        self.assertTrue(contract['state_experiment_except_declared_changes_equal'])
+        self.assertEqual(contract['declared_state_changes']['diffusion_sampling_steps']['current'],
+                         dict(train=4, eval=4))
         self.assertTrue(contract['state_image_sampling']['ENABLED'])
         self.assertFalse(contract['original_backend_except_reader_and_image_depth_config_equal'])
         runtime_cfg = copy.deepcopy(cfg)
         runtime_cfg.update(ROOT_DIR=ROOT, LOCAL_RANK=0, TAG='state_dsm', EXP_GROUP_PATH='cfgs/hgsfusion')
-        self.assertTrue(assert_backend_matches(runtime_cfg)['state_experiment_except_dsm_config_equal'])
+        self.assertTrue(assert_backend_matches(runtime_cfg)['state_experiment_except_declared_changes_equal'])
         for field in ['lr', 'state_sampling', 'data_range']:
             changed = copy.deepcopy(cfg)
             if field == 'lr':
@@ -208,7 +217,7 @@ class StateBaselineAlignmentTests(unittest.TestCase):
         self.assertFalse((ROOT / 'output/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm/state_dsm_alignment_dry_run').exists())
         script = (ROOT / 'tools/research/run_s1_quality_full.sh').read_text()
         for path in ['diffusion_online/state_image_sampling.py',
-                     'pcdet/models/backbones_3d/vfe/consistency_dsm.py',
+                     'pcdet/models/backbones_3d/vfe/radar_supported_consensus_gate.py',
                      'pcdet/utils/metric_utils.py']:
             self.assertIn(path, script)
 
