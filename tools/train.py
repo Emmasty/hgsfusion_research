@@ -26,6 +26,8 @@ def parse_config():
     parser.add_argument('--cfg_file', type=str, default='./tools/cfgs/hgsfusion/hgsfusion_vod.yaml', help='specify the config for training')
 
     parser.add_argument('--batch_size', type=int, default=None, required=False, help='batch size for training')
+    parser.add_argument('--accumulation_steps', type=int, default=1,
+                        help='microbatches per optimizer update (batch_size is still the total microbatch)')
     parser.add_argument('--epochs', type=int, default=None, required=False, help='number of epochs to train for')
     parser.add_argument('--workers', type=int, default=4, help='number of workers for dataloader')
     parser.add_argument('--extra_tag', type=str, default='default', help='extra tag for this experiment')
@@ -75,6 +77,8 @@ def parse_config():
         cfg_from_list(args.set_cfgs, cfg)
 
     args.use_amp = args.use_amp or cfg.OPTIMIZATION.get('USE_AMP', False)
+    if args.accumulation_steps < 1:
+        parser.error('--accumulation_steps must be positive')
 
     if args.fp32_offload and args.use_amp:
         parser.error('--fp32_offload requires FP32 training (disable --use_amp and OPTIMIZATION.USE_AMP)')
@@ -123,6 +127,9 @@ def main():
         logger.info('Training in distributed mode : total_batch_size: %d' % (total_gpus * args.batch_size))
     else:
         logger.info('Training with a single process')
+    logger.info('Gradient accumulation: %d; microbatch total %d; effective batch %d',
+                args.accumulation_steps, total_gpus * args.batch_size,
+                total_gpus * args.batch_size * args.accumulation_steps)
         
     for key, val in vars(args).items():
         logger.info('{:16} {}'.format(key, val))
@@ -188,9 +195,12 @@ def main():
     logger.info(f'----------- Model {cfg.MODEL.NAME} created, param count: {sum([m.numel() for m in model.parameters()])} -----------')
     logger.info(model)
 
+    iterations_per_epoch = len(train_loader)
+    if args.merge_all_iters_to_one_epoch:
+        iterations_per_epoch //= max(args.epochs, 1)
     lr_scheduler, lr_warmup_scheduler = build_scheduler(
-        optimizer, total_iters_each_epoch=len(train_loader), total_epochs=args.epochs,
-        last_epoch=last_epoch, optim_cfg=cfg.OPTIMIZATION
+        optimizer, total_iters_each_epoch=iterations_per_epoch, total_epochs=args.epochs,
+        last_epoch=last_epoch, optim_cfg=cfg.OPTIMIZATION, accumulation_steps=args.accumulation_steps
     )
 
     # -----------------------start training---------------------------
@@ -230,6 +240,7 @@ def main():
         show_gpu_stat=not args.wo_gpu_stat,
         use_amp=args.use_amp,
         fp32_offload=args.fp32_offload,
+        accumulation_steps=args.accumulation_steps,
         cfg=cfg,
         scaler=scaler,
         epoch_evaluator=epoch_evaluator,

@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import unittest
@@ -210,7 +211,12 @@ class StateBaselineAlignmentTests(unittest.TestCase):
         env = dict(os.environ, TRAIN_DRY_RUN='1', TRAIN_TAG='state_dsm_alignment_dry_run')
         command = subprocess.check_output(['bash', str(ROOT / 'tools/research/run_state_consistency_dsm_full.sh')],
             cwd=ROOT, env=env, text=True)
-        for expected in ['--batch_size 4 --epochs 25', '--sync_bn --fix_random_seed',
+        arguments = shlex.split(command.splitlines()[0])
+        visible = next(arg.split('=', 1)[1] for arg in arguments if arg.startswith('CUDA_VISIBLE_DEVICES='))
+        gpu_count = len(visible.split(','))
+        self.assertIn('--nproc_per_node=' + str(gpu_count), arguments)
+        self.assertEqual(arguments[arguments.index('--batch_size') + 1], str(gpu_count))
+        for expected in ['--epochs 25', '--sync_bn --fix_random_seed',
                          '--use_amp', '--eval_start_epoch 15 --eval_interval 1',
                          '--cfg_file ' + DSM_CFG]:
             self.assertIn(expected, command)

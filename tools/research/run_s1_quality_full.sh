@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# Four-GPU, full-data training. Run from any directory; never auto-resume an old run.
+# Two-GPU, full-data training. Run from any directory; never auto-resume an old run.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 train_python="${TRAIN_PYTHON:-/home/zhangyan/.conda/envs/hgsfusion/bin/python}"
-train_gpus="${TRAIN_GPUS:-0,1,2,3}"
+train_gpus="${TRAIN_GPUS:-0,1}"
 train_tag="${TRAIN_TAG:-${TRAIN_PREFIX:-s1_beta05_quality_full}_$(date +%Y%m%d-%H%M%S)}"
 train_cfg="${TRAIN_CFG:-tools/cfgs/hgsfusion/hgsfusion_vod_online_diffusion_s1_quality.yaml}"
 train_config_name="$(basename "$train_cfg" .yaml)"
 train_output="output/cfgs/hgsfusion/$train_config_name/$train_tag"
 train_resume_ckpt="${TRAIN_RESUME_CKPT:-}"
+train_accum_steps="${TRAIN_ACCUM_STEPS:-1}"
+if [[ ! "$train_accum_steps" =~ ^[1-9][0-9]*$ ]]; then
+    echo 'TRAIN_ACCUM_STEPS must be a positive integer (1 disables accumulation).' >&2
+    exit 2
+fi
 IFS=',' read -r -a train_gpu_array <<< "$train_gpus"
-if [[ "${#train_gpu_array[@]}" -ne 4 ]]; then
-    echo 'TRAIN_GPUS must contain exactly four GPUs (default: 0,1,2,3).' >&2
+if [[ "${#train_gpu_array[@]}" -ne 2 ]]; then
+    echo 'TRAIN_GPUS must contain exactly two GPUs (default: 0,1).' >&2
     exit 2
 fi
 if [[ "$train_tag" == *'/'* || "$train_tag" == '.' || "$train_tag" == '..' ]]; then
@@ -19,9 +24,10 @@ if [[ "$train_tag" == *'/'* || "$train_tag" == '.' || "$train_tag" == '..' ]]; t
     exit 2
 fi
 # Validate immediately after epochs 15,16,...,25, before training the next epoch.
-train_command=("$train_python" -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=4
+train_command=("$train_python" -m torch.distributed.run --standalone --nnodes=1 --nproc_per_node=2
     tools/train.py --launcher pytorch --cfg_file "$train_cfg" --extra_tag "$train_tag"
-    --batch_size 4 --epochs 25 --workers "${TRAIN_WORKERS:-4}" --sync_bn --fix_random_seed
+    --batch_size 2 --epochs 25 --workers "${TRAIN_WORKERS:-4}" --sync_bn --fix_random_seed
+    --accumulation_steps "$train_accum_steps"
     --use_amp --wo_gpu_stat --ckpt_save_interval 1 --max_ckpt_save_num 30
     --ckpt_save_time_interval 600 --eval_start_epoch 15 --eval_interval 1)
 if [[ -n "$train_resume_ckpt" ]]; then
@@ -30,6 +36,15 @@ if [[ -n "$train_resume_ckpt" ]]; then
         exit 2
     fi
     train_command+=(--ckpt "$train_resume_ckpt")
+fi
+# Keep --set last: train.py consumes all remaining arguments as config pairs.
+train_ospe_sweeps="${TRAIN_OSPE_SWEEPS:-}"
+if [[ -n "$train_ospe_sweeps" ]]; then
+    case "$train_ospe_sweeps" in
+        current|all) ;;
+        *) echo 'TRAIN_OSPE_SWEEPS must be current or all.' >&2; exit 2 ;;
+    esac
+    train_command+=(--set MODEL.FusionVFE.RadarBackbone.READER.OSPE.SWEEP_MODE "$train_ospe_sweeps")
 fi
 if [[ "${TRAIN_DRY_RUN:-0}" == 1 ]]; then
     if [[ -n "${PYTORCH_CUDA_ALLOC_CONF:-}" ]]; then
@@ -63,8 +78,19 @@ from pathlib import Path
 import pickle
 import shutil
 import sys
+import yaml
 from pcdet.config import cfg, cfg_from_yaml_file
 cfg_from_yaml_file(sys.argv[1], cfg)
+accumulation_steps = int(os.environ.get('TRAIN_ACCUM_STEPS', '1'))
+assert accumulation_steps >= 1
+config_overrides = {}
+ospe_sweeps = os.environ.get('TRAIN_OSPE_SWEEPS')
+if ospe_sweeps:
+    ospe_cfg = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('OSPE', {})
+    assert ospe_cfg.get('ENABLED', False), 'OSPE sweep override requires an enabled OSPE config'
+    assert ospe_sweeps in ('current', 'all')
+    ospe_cfg.SWEEP_MODE = ospe_sweeps
+    config_overrides['MODEL.FusionVFE.RadarBackbone.READER.OSPE.SWEEP_MODE'] = ospe_sweeps
 assert cfg.DATA_CONFIG.PILOT_TRAIN_FRAMES == cfg.DATA_CONFIG.PILOT_VAL_FRAMES == 0
 point_set = cfg.MODEL.FusionVFE.OnlineDiffusion.X0_TARGET == 'lidar_local_xyz_set'
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.WEAK_TEACHER == ('none' if point_set else 'reachable6')
@@ -74,6 +100,7 @@ if point_set:
 assert cfg.MODEL.FusionVFE.OnlineDiffusion.DEPTH_LOSS_BETA == .5
 backend_contract = None
 visual = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('RADAR_QUERY_VISUAL_RESIDUAL', {})
+ospe = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('OSPE', {})
 if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
     sys.path.insert(0, str(Path('tools/research').resolve()))
     from check_diffusion_hgsfusion_backend import assert_backend_matches, check_foreground_files
@@ -81,7 +108,7 @@ if cfg.DATA_CONFIG.get('ONLINE_FOREGROUND_FROM_RHGM', False):
     backend_contract['foreground_cache_counts'] = check_foreground_files(cfg)
 else:
     assert cfg.MODEL.FusionVFE.RadarBackbone.READER.GEOMETRY_QUALITY.ENABLED
-    if visual.get('ENABLED', False):
+    if visual.get('ENABLED', False) or ospe.get('ENABLED', False):
         sys.path.insert(0, str(Path('tools/research').resolve()))
         from check_diffusion_hgsfusion_backend import assert_backend_matches
         backend_contract = assert_backend_matches(cfg)
@@ -168,6 +195,11 @@ if visual.get('ENABLED', False):
         'pcdet/models/backbones_3d/vfe/pillarnet_modules/radar_query_visual_residual.py',
         'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml',
         'tools/research/run_radar_query_gate_full.sh'])
+if ospe.get('ENABLED', False):
+    files.extend(Path(path) for path in [
+        'pcdet/models/backbones_3d/vfe/pillarnet_modules/online_semantic_point_encoding.py',
+        'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml',
+        'tools/research/run_ospe_full.sh'])
 files.append(Path('tools/train_utils/radar_query_finetune.py'))
 # Preserve the equivalent compute changes as well as the method changes.
 files.extend(Path(path) for path in [
@@ -210,7 +242,9 @@ for source in files:
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
     hashes[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
-metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
+metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=2, epochs=25,
+    gradient_accumulation_steps=accumulation_steps, effective_batch_size=2 * accumulation_steps,
+    optimizer_updates_per_epoch=(((counts['train'] + 1) // 2 + accumulation_steps - 1) // accumulation_steps),
     cuda_allocator=os.environ.get('PYTORCH_CUDA_ALLOC_CONF'),
     evaluation_start_epoch=15, evaluation_end_epoch=25,
     evaluation_mode='after_each_training_epoch', evaluation_interval=1,
@@ -222,6 +256,8 @@ metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
     state_image_sampling=dict(attention.get('STATE_SAMPLING', {})),
     rsc_gate=dict(rsc_gate),
     radar_query_visual_residual=dict(visual),
+    ospe=dict(ospe),
+    config_overrides=config_overrides,
     gate_type='RadarSupportedConsensusGate' if rsc_gate.get('ENABLED', False) else 'HGSFusion DSM',
     diffusion_sampling_steps=dict(
         train=online.get('STEPS', online.get('STEPS_TRAIN', 4)),
@@ -234,6 +270,10 @@ metadata = dict(config=sys.argv[1], gpus=sys.argv[3], total_batch=4, epochs=25,
 if backend_contract is not None:
     metadata['backend_contract'] = backend_contract
 (output / 'run_manifest.json').write_text(json.dumps(metadata, indent=2))
+if ospe.get('ENABLED', False):
+    # Original source snapshots stay byte-exact; save runtime overrides separately.
+    effective = json.loads(json.dumps(cfg, default=str))
+    (output / 'effective_config.yaml').write_text(yaml.safe_dump(effective, sort_keys=False))
 print(f'Full-data training prepared: {counts}; output: {output}', flush=True)
 PY
 export CUDA_VISIBLE_DEVICES="$train_gpus"

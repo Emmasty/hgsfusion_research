@@ -488,6 +488,8 @@ class Detector3DTemplate(nn.Module):
         epoch = checkpoint.get('epoch', -1)
         it = checkpoint.get('it', 0.0)
         self.successful_optimizer_steps = int(checkpoint.get('successful_optimizer_steps', it))
+        self.optimizer_steps = int(checkpoint.get('optimizer_steps', it))
+        self.checkpoint_accumulation_steps = int(checkpoint.get('gradient_accumulation_steps', 1))
 
         self._load_state_dict(checkpoint['model_state'], strict=True)
 

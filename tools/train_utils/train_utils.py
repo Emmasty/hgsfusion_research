@@ -4,6 +4,7 @@ import torch
 import tqdm
 import time
 import glob
+import math
 from contextlib import nullcontext
 from torch.nn.utils import clip_grad_norm_
 from pcdet.utils import common_utils, commu_utils
@@ -24,21 +25,33 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                     rank, tbar, total_it_each_epoch, dataloader_iter, tb_log=None, leave_pbar=False, 
                     use_logger_to_record=False, logger=None, logger_iter_interval=50, cur_epoch=None, 
                     total_epochs=None, ckpt_save_dir=None, ckpt_save_time_interval=300, show_gpu_stat=False,
-                    use_amp=False, fp32_offload=False, *, scaler):
+                    use_amp=False, fp32_offload=False, accumulation_steps=1, *, scaler):
+    if not isinstance(accumulation_steps, int) or isinstance(accumulation_steps, bool) or accumulation_steps < 1:
+        raise ValueError('accumulation_steps must be a positive integer')
     if total_it_each_epoch == len(train_loader):
         dataloader_iter = iter(train_loader)
 
     ckpt_save_cnt = 1
     start_it = accumulated_iter % total_it_each_epoch
+    # A mid-epoch checkpoint contains completed microbatches, not pending gradients.
+    if total_it_each_epoch == len(train_loader):
+        for _ in range(start_it):
+            next(dataloader_iter)
 
     optimizer_parameters = [param for group in optimizer.param_groups for param in group['params']]
     consecutive_amp_skips = 0
     amp_skipped_steps = 0
     unwrapped_model = model.module if hasattr(model, 'module') else model
+    updates_per_epoch = math.ceil(total_it_each_epoch / accumulation_steps)
+    inferred_updates = ((cur_epoch or 0) * updates_per_epoch + start_it // accumulation_steps)
+    if not hasattr(unwrapped_model, 'optimizer_steps'):
+        unwrapped_model.optimizer_steps = accumulated_iter if accumulation_steps == 1 else inferred_updates
+    unwrapped_model.gradient_accumulation_steps = accumulation_steps
     if not hasattr(unwrapped_model, 'successful_optimizer_steps'):
         # Legacy checkpoints lack the exact counter; iteration is the closest
         # available fallback. New checkpoints preserve actual successful steps.
-        unwrapped_model.successful_optimizer_steps = int(accumulated_iter)
+        unwrapped_model.successful_optimizer_steps = int(
+            accumulated_iter if accumulation_steps == 1 else inferred_updates)
     online_diffusion = getattr(getattr(unwrapped_model, 'fusion_vfe', None), 'online_diffusion', None)
     occupancy = getattr(getattr(unwrapped_model, 'fusion_vfe', None), 'radar_occupancy', None)
     
@@ -50,6 +63,7 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
         losses_m = common_utils.AverageMeter()
 
     end = time.time()
+    window_start = start_it
     for cur_it in range(start_it, total_it_each_epoch):
         try:
             batch = next(dataloader_iter)
@@ -61,7 +75,16 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
         data_timer = time.time()
         cur_data_time = data_timer - end
 
-        lr_scheduler.step(accumulated_iter, cur_epoch)
+        if cur_it == window_start:
+            window_end = min((cur_it // accumulation_steps + 1) * accumulation_steps, total_it_each_epoch)
+            window_size = window_end - window_start
+            # OneCycle uses attempted optimizer updates, including skipped AMP
+            # updates, just as the old non-accumulating schedule used iterations.
+            schedule_step = ((cur_epoch or 0) * updates_per_epoch + cur_it // accumulation_steps
+                             if accumulation_steps > 1 else accumulated_iter)
+            lr_scheduler.step(schedule_step, cur_epoch)
+            optimizer.zero_grad()
+        update_now = cur_it + 1 == window_end
 
         try:
             cur_lr = float(optimizer.lr)
@@ -81,61 +104,63 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                 (cur_epoch or 0) + (cur_it + 1) / total_it_each_epoch)
         if online_diffusion is not None:
             online_diffusion.supervision_step = unwrapped_model.successful_optimizer_steps
-        optimizer.zero_grad()
         if rank == 0 and cur_it == start_it and torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
 
         try:
             activation_context = torch.autograd.graph.save_on_cpu() if fp32_offload else nullcontext()
-            with activation_context:
+            synchronization = (model.no_sync() if not update_now and hasattr(model, 'no_sync')
+                               else nullcontext())
+            # DDP no_sync must enclose both forward and backward.
+            with synchronization, activation_context:
                 with torch.cuda.amp.autocast(enabled=use_amp):
                     loss, tb_dict, disp_dict = model_func(model, batch)
-
-            if not torch.isfinite(loss).all():
-                raise FloatingPointError(
-                    f'Non-finite training loss at epoch {cur_epoch + 1}, '
-                    f'iteration {cur_it + 1}, rank {rank}: {loss.item()}'
-                )
-
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            if rank == 0 and 'diffusion_aux_loss' in tb_dict and (
-                    cur_it == start_it or cur_it + 1 == total_it_each_epoch or
-                    (accumulated_iter + 1) % max(logger_iter_interval or 50, 1) == 0):
-                unwrapped_model = model.module if hasattr(model, 'module') else model
-                online_diffusion = unwrapped_model.fusion_vfe.online_diffusion
-                denoiser = online_diffusion.denoiser
-                grad_norm, grad_none, grad_total = _trainable_grad_summary(denoiser)
-                tb_dict['grad_denoiser_norm_preclip'] = grad_norm
-                tb_dict['grad_denoiser_none'] = grad_none
-                tb_dict['grad_denoiser_param_tensors'] = grad_total
-                if getattr(online_diffusion, 'train_condition_encoder', False):
-                    grad_norm, grad_none, grad_total = _trainable_grad_summary(online_diffusion.base)
-                    tb_dict['grad_condition_encoder_norm_preclip'] = grad_norm
-                    tb_dict['grad_condition_encoder_none'] = grad_none
-                    tb_dict['grad_condition_encoder_param_tensors'] = grad_total
-            # GradScaler checks optimizer gradients before this call. Clipping
-            # any parameter absent from the optimizer can otherwise introduce
-            # NaNs into checked gradients without a second scaler check.
-            clip_grad_norm_(optimizer_parameters, optim_cfg.GRAD_NORM_CLIP)
-            scale_before = scaler.get_scale() if use_amp else None
-            scaler.step(optimizer)
-            scaler.update()
-            skipped = False
-            if use_amp:
-                scale_after = scaler.get_scale()
-                skipped = scale_after < scale_before
-                consecutive_amp_skips = consecutive_amp_skips + 1 if skipped else 0
-                amp_skipped_steps += int(skipped)
-                tb_dict['amp_scale'] = scale_after
-                tb_dict['amp_skipped_steps'] = amp_skipped_steps
-                if consecutive_amp_skips >= 50:
+                if not torch.isfinite(loss).all():
                     raise FloatingPointError(
-                        f'AMP skipped 50 consecutive optimizer steps at epoch '
-                        f'{cur_epoch + 1}, iteration {cur_it + 1}, rank {rank}'
+                        f'Non-finite training loss at epoch {cur_epoch + 1}, '
+                        f'iteration {cur_it + 1}, rank {rank}: {loss.item()}'
                     )
-            if not skipped:
-                unwrapped_model.successful_optimizer_steps += 1
+                # Tail/resumed partial windows are divided by their actual size.
+                scaler.scale(loss / window_size).backward()
+            if update_now:
+                scaler.unscale_(optimizer)
+                if rank == 0 and 'diffusion_aux_loss' in tb_dict and (
+                        window_start == start_it or cur_it + 1 == total_it_each_epoch or
+                        (accumulated_iter + 1) % max(logger_iter_interval or 50, 1) == 0):
+                    denoiser = online_diffusion.denoiser
+                    grad_norm, grad_none, grad_total = _trainable_grad_summary(denoiser)
+                    tb_dict['grad_denoiser_norm_preclip'] = grad_norm
+                    tb_dict['grad_denoiser_none'] = grad_none
+                    tb_dict['grad_denoiser_param_tensors'] = grad_total
+                    if getattr(online_diffusion, 'train_condition_encoder', False):
+                        grad_norm, grad_none, grad_total = _trainable_grad_summary(online_diffusion.base)
+                        tb_dict['grad_condition_encoder_norm_preclip'] = grad_norm
+                        tb_dict['grad_condition_encoder_none'] = grad_none
+                        tb_dict['grad_condition_encoder_param_tensors'] = grad_total
+                clip_grad_norm_(optimizer_parameters, optim_cfg.GRAD_NORM_CLIP)
+                scale_before = scaler.get_scale() if use_amp else None
+                scaler.step(optimizer)
+                scaler.update()
+                skipped = False
+                if use_amp:
+                    scale_after = scaler.get_scale()
+                    skipped = scale_after < scale_before
+                    consecutive_amp_skips = consecutive_amp_skips + 1 if skipped else 0
+                    amp_skipped_steps += int(skipped)
+                    if consecutive_amp_skips >= 50:
+                        raise FloatingPointError(
+                            f'AMP skipped 50 consecutive optimizer steps at epoch '
+                            f'{cur_epoch + 1}, iteration {cur_it + 1}, rank {rank}')
+                unwrapped_model.optimizer_steps += 1
+                if not skipped:
+                    unwrapped_model.successful_optimizer_steps += 1
+                window_start = window_end
+            if use_amp:
+                tb_dict['amp_scale'] = scaler.get_scale()
+                tb_dict['amp_skipped_steps'] = amp_skipped_steps
+            tb_dict['optimizer_update'] = int(update_now)
+            tb_dict['optimizer_steps'] = unwrapped_model.optimizer_steps
+            tb_dict['gradient_accumulation_steps'] = accumulation_steps
             tb_dict['successful_optimizer_steps'] = unwrapped_model.successful_optimizer_steps
         except RuntimeError as exc:
             if logger is not None and torch.cuda.is_available() and 'out of memory' in str(exc).lower():
@@ -220,15 +245,15 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                         geometry_loss = tb_dict.get('diffusion_set_loss_weighted', tb_dict['diffusion_depth_loss_weighted'])
                         logger.info(
                             'Loss parts: non_diffusion %.4f, diffusion %.4f '
-                            '(noise %.4f, %s %.4f); '
-                            'denoiser grad before clipping %.3e, missing %d/%d tensors',
+                            '(noise %.4f, %s %.4f)',
                             tb_dict['loss_non_diffusion'], tb_dict['diffusion_aux_loss'],
                             tb_dict['diffusion_noise_loss_weighted'],
                             geometry_name, geometry_loss,
-                            tb_dict.get('grad_denoiser_norm_preclip', float('nan')),
-                            tb_dict.get('grad_denoiser_none', 0),
-                            tb_dict.get('grad_denoiser_param_tensors', 0)
                         )
+                        if 'grad_denoiser_norm_preclip' in tb_dict:
+                            logger.info('Denoiser grad before clipping %.3e, missing %d/%d tensors',
+                                        tb_dict['grad_denoiser_norm_preclip'], tb_dict['grad_denoiser_none'],
+                                        tb_dict['grad_denoiser_param_tensors'])
                         if 'grad_condition_encoder_norm_preclip' in tb_dict:
                             logger.info('Condition encoder grad before clipping %.3e, '
                                         'missing %d/%d tensors',
@@ -238,6 +263,11 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                     if use_amp:
                         logger.info('AMP scale %.1f, skipped steps this epoch %d',
                                     tb_dict['amp_scale'], tb_dict['amp_skipped_steps'])
+                    if accumulation_steps > 1:
+                        logger.info('Gradient accumulation %d; optimizer attempts %d, successful %d; '
+                                    'updated on this microbatch %s', accumulation_steps,
+                                    unwrapped_model.optimizer_steps, unwrapped_model.successful_optimizer_steps,
+                                    update_now)
                     if 'diffusion_weak_matched' in tb_dict:
                         logger.info('S1 weak supervision: direct %d, extra %d, union %d; '
                                     'effective weak mass %.2f, coefficient %.4f; weak loss %.5f',
@@ -319,10 +349,11 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             
             # save intermediate ckpt every {ckpt_save_time_interval} seconds         
             time_past_this_epoch = pbar.format_dict['elapsed']
-            if time_past_this_epoch // ckpt_save_time_interval >= ckpt_save_cnt:
+            if update_now and time_past_this_epoch // ckpt_save_time_interval >= ckpt_save_cnt:
                 ckpt_name = ckpt_save_dir / 'latest_model'
                 save_checkpoint(
-                    checkpoint_state(model, optimizer, cur_epoch, accumulated_iter, scaler=scaler), filename=ckpt_name,
+                    checkpoint_state(model, optimizer,
+                        cur_epoch + int(cur_it + 1 == total_it_each_epoch), accumulated_iter, scaler=scaler), filename=ckpt_name,
                 )
                 logger.info(f'Save latest model to {ckpt_name}')
                 ckpt_save_cnt += 1
@@ -337,10 +368,16 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 lr_warmup_scheduler=None, ckpt_save_interval=1, max_ckpt_save_num=50,
                 merge_all_iters_to_one_epoch=False, use_amp=False, fp32_offload=False,
                 use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None,
-                scaler=None, epoch_evaluator=None, eval_start_epoch=15, eval_interval=1):
+                scaler=None, epoch_evaluator=None, eval_start_epoch=15, eval_interval=1,
+                accumulation_steps=1):
     if eval_start_epoch < 0 or eval_interval < 1:
         raise ValueError('Evaluation start must be nonnegative and interval must be positive')
     accumulated_iter = start_iter
+    unwrapped = model.module if hasattr(model, 'module') else model
+    previous_accumulation = getattr(unwrapped, 'checkpoint_accumulation_steps', accumulation_steps)
+    if logger is not None and previous_accumulation != accumulation_steps:
+        logger.info('Resuming with gradient accumulation %d -> %d; keeping optimizer state; '
+                    'LR schedule follows current epoch/microbatch progress', previous_accumulation, accumulation_steps)
     # One scaler per training run, including direct callers of train_model.
     # tools/train.py passes the instance whose state was restored at resume.
     if scaler is None:
@@ -384,7 +421,8 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 logger=logger, logger_iter_interval=logger_iter_interval,
                 ckpt_save_dir=ckpt_save_dir, ckpt_save_time_interval=ckpt_save_time_interval, 
                 show_gpu_stat=show_gpu_stat,
-                use_amp=use_amp, fp32_offload=fp32_offload, scaler=scaler
+                use_amp=use_amp, fp32_offload=fp32_offload, scaler=scaler,
+                accumulation_steps=accumulation_steps
             )
 
             # save trained model
@@ -406,8 +444,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                     checkpoint_state(model, optimizer, trained_epoch, accumulated_iter, scaler=scaler), filename=ckpt_name,
                 )
             if evaluate_now:
-                # No gradient accumulation crosses epoch boundaries in this
-                # trainer. Release the last batch's gradients before inference.
+                # The tail accumulation window is flushed before validation.
                 optimizer.zero_grad(set_to_none=True)
                 epoch_evaluator(model, trained_epoch, accumulated_iter)
 
@@ -437,6 +474,8 @@ def checkpoint_state(model=None, optimizer=None, epoch=None, it=None, scaler=Non
 
     unwrapped_model = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
     return {'epoch': epoch, 'it': it, 'model_state': model_state, 'optimizer_state': optim_state,
+            'optimizer_steps': int(getattr(unwrapped_model, 'optimizer_steps', it or 0)),
+            'gradient_accumulation_steps': int(getattr(unwrapped_model, 'gradient_accumulation_steps', 1)),
             'successful_optimizer_steps': int(getattr(unwrapped_model, 'successful_optimizer_steps', it or 0)),
             'scaler_state': scaler.state_dict() if scaler is not None else None, 'version': version}
 

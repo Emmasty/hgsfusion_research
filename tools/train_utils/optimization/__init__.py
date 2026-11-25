@@ -1,4 +1,5 @@
 from functools import partial
+import math
 
 import torch.nn as nn
 import torch.optim as optim
@@ -55,7 +56,11 @@ def build_optimizer(model, optim_cfg):
     return optimizer
 
 
-def build_scheduler(optimizer, total_iters_each_epoch, total_epochs, last_epoch, optim_cfg):
+def build_scheduler(optimizer, total_iters_each_epoch, total_epochs, last_epoch, optim_cfg,
+                    accumulation_steps=1):
+    if not isinstance(accumulation_steps, int) or isinstance(accumulation_steps, bool) or accumulation_steps < 1:
+        raise ValueError('accumulation_steps must be a positive integer')
+    total_iters_each_epoch = math.ceil(total_iters_each_epoch / accumulation_steps)
     decay_steps = [x * total_iters_each_epoch for x in optim_cfg.DECAY_STEP_LIST]
     def lr_lbmd(cur_epoch):
         cur_decay = 1

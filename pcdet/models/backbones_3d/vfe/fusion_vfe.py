@@ -60,6 +60,11 @@ class FusionVFE(nn.Module):
             channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
             if visual.image_channels != (channels,) * ImageVFE.feature_num:
                 raise ValueError('Radar-query IMAGE_CHANNELS must match ImageVFE features')
+        ospe = getattr(getattr(RadarVFE, 'reader', None), 'ospe', None)
+        if ospe is not None:
+            channels = self.model_cfg.ImageVFE.FFN.CHANNEL_REDUCE['out_channels']
+            if ospe.image_channels != (channels,) * ImageVFE.feature_num:
+                raise ValueError('OSPE IMAGE_CHANNELS must match ImageVFE features')
         if getattr(getattr(RadarVFE, 'reader', None), 'quality_enabled', False):
             if self.online_diffusion is None or not self.online_diffusion.export_quality_targets:
                 raise ValueError('Reader geometry quality requires OnlineDiffusion.EXPORT_QUALITY_TARGETS=True')

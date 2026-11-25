@@ -3,6 +3,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -20,6 +21,39 @@ STATE_CONFIG_SHA256 = 'a7b79de6e66d6d75ee8643280fcb8816eb6d6ade03a8b0adce8a913ba
 
 
 def assert_backend_matches(cfg):
+    ospe = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('OSPE')
+    if ospe is not None:
+        normalized = copy.deepcopy(cfg)
+        reader = normalized.MODEL.FusionVFE.RadarBackbone.READER
+        reader.pop('OSPE')
+        assert not cfg.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM
+        assert reader.SHARED_POINT_ENCODER
+        assert not reader.get('RADAR_QUERY_VISUAL_RESIDUAL', {}).get('ENABLED', False)
+        assert ospe.EMBEDDING_MODE in ('direct', 'learned')
+        assert ospe.get('SWEEP_MODE', 'current') in ('current', 'all'), 'OSPE SWEEP_MODE must be current or all'
+        assert ospe.IMAGE_CHANNELS == [cfg.MODEL.FusionVFE.ImageVFE.FFN.CHANNEL_REDUCE.out_channels] * 4
+        assert ospe.DETACH_IMAGE_FEATURES and ospe.CURRENT_TIME_EPS > 0
+        reference = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml'), EasyDict())
+        for key in ('ROOT_DIR', 'LOCAL_RANK', 'TAG', 'EXP_GROUP_PATH'):
+            normalized.pop(key, None)
+        # Batch-size experiments may tune peak LR. Normalize this field only in
+        # the comparison copy; training still uses cfg's LR, recorded below.
+        current_lr, reference_lr = normalized.OPTIMIZATION.LR, reference.OPTIMIZATION.LR
+        assert (isinstance(current_lr, (int, float)) and not isinstance(current_lr, bool)
+                and math.isfinite(current_lr) and current_lr > 0), 'OSPE LR must be finite and positive'
+        optimization_changes = {}
+        if current_lr != reference_lr:
+            optimization_changes['OPTIMIZATION.LR'] = dict(recorded=reference_lr, current=current_lr)
+            normalized.OPTIMIZATION.LR = reference_lr
+        assert normalized == reference, 'OSPE recipe changes more than measured-point semantic conditioning'
+        contract = assert_backend_matches(normalized)
+        contract.update(ospe=dict(ospe), ospe_base_config_equal=not optimization_changes,
+                        ospe_base_except_declared_optimization_equal=True,
+                        ospe_declared_optimization_changes=optimization_changes,
+                        ospe_current_sweep_only=ospe.get('SWEEP_MODE', 'current') == 'current',
+                        ospe_supervise_current_sweep_only=True, ospe_preserve_raw_count=True,
+                        state_experiment_except_declared_changes_equal=False)
+        return contract
     visual = cfg.MODEL.FusionVFE.RadarBackbone.READER.get('RADAR_QUERY_VISUAL_RESIDUAL')
     if visual is not None:
         normalized = copy.deepcopy(cfg)

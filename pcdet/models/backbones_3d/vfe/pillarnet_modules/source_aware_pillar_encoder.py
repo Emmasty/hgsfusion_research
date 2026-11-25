@@ -21,7 +21,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
 
     def __init__(self, num_filters, pillar_size, pc_range, gate_init=0.1, quality_config=None,
                  shared_point_encoder=False, generated_pooling='weighted_mean', include_foreground=False,
-                 visual_residual=None):
+                 visual_residual=None, semantic_conditioning=None):
         super().__init__()
         if not num_filters or not 0 < gate_init < 1:
             raise ValueError('num_filters must be nonempty and 0 < gate_init < 1')
@@ -81,8 +81,18 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.radar_query_visual_residual = visual_residual
         if visual_residual is not None and not self.shared_point_encoder:
             raise ValueError('Radar-query residual requires the shared point encoder')
+        self.ospe = semantic_conditioning
+        if semantic_conditioning is not None:
+            if not self.shared_point_encoder or visual_residual is not None:
+                raise ValueError('OSPE requires shared encoding and a disabled Reader Query module')
+        self.ospe_loss = None
         self.metrics = {}
         self.quality_loss = None
+
+    def get_semantic_loss(self):
+        if self.ospe is None or self.ospe_loss is None:
+            raise RuntimeError('OSPE loss requested without an OSPE forward')
+        return self.ospe_loss
 
     def _quality_target(self, error):
         """Detached geometric affinity in metres (camera-Z or local XYZ set error)."""
@@ -315,6 +325,30 @@ class SourceAwarePillarFeatureNet(nn.Module):
         if len(points_list) != len(groups):
             raise ValueError('Expected one diffusion metadata group per batch frame')
         frames = [self._frame_features(points, meta) for points, meta in zip(points_list, groups)]
+        self.ospe_loss = None
+        ospe_metrics = {}
+        if self.ospe is not None:
+            if visual_context is None:
+                raise ValueError('OSPE Reader requires image/calibration context')
+            losses, totals = [], {}
+            for b, points in enumerate(points_list):
+                valid = (torch.isfinite(points[:, :3]).all(1) &
+                         (points[:, :3] >= self.pc_range[:3]).all(1) &
+                         (points[:, :3] < self.pc_range[3:]).all(1))
+                measured = points[valid & self._measured_mask(points)]
+                conditioned, loss, metrics = self.ospe(frames[b][2], measured, visual_context, b)
+                frames[b] = (*frames[b][:2], conditioned, *frames[b][3:])
+                losses.append(loss)
+                for name, value in metrics.items():
+                    totals[name] = totals.get(name, 0) + value.detach()
+            self.ospe_loss = torch.stack(losses).mean()
+            ospe_metrics = {'ospe_' + name: value for name, value in totals.items()}
+            ospe_metrics.update(
+                ospe_loss=self.ospe_loss.detach(),
+                ospe_valid_fraction=totals['valid_points'] / totals['query_points'].clamp_min(1),
+                ospe_current_valid_fraction=totals['current_valid_points'] / totals['current_points'].clamp_min(1),
+                ospe_history_valid_fraction=totals['history_valid_points'] / totals['history_points'].clamp_min(1),
+                ospe_accuracy=totals['correct_points'] / totals['supervised_points'].clamp_min(1))
         xyz = torch.cat([frame[0] for frame in frames])
         real_mask = torch.cat([frame[1] for frame in frames])
         real_input = torch.cat([frame[2] for frame in frames])
@@ -422,6 +456,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 'pillar_mixed_gate_mean': mixed_gate.mean() if len(mixed_gate) else 0.,
                 **quality_metrics,
                 **visual_metrics,
+                **ospe_metrics,
             })
         return fused, indices
 
