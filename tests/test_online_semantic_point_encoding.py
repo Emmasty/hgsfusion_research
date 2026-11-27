@@ -410,15 +410,20 @@ class OSPETests(unittest.TestCase):
         for mode, filename in (('direct', 'hgsfusion_vod_ospe.yaml'), ('learned', 'hgsfusion_vod_ospe_learned.yaml')):
             cfg = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion' / filename), EasyDict())
             contract = assert_backend_matches(cfg)
-            self.assertTrue(contract['ospe_base_except_declared_optimization_equal'])
+            self.assertTrue(contract['ospe_base_except_declared_changes_equal'])
+            self.assertTrue(contract['ospe_separate_point_encoders'])
             base = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml'), EasyDict())
-            self.assertEqual(contract['ospe_base_config_equal'], cfg.OPTIMIZATION.LR == base.OPTIMIZATION.LR)
+            self.assertFalse(contract['ospe_base_config_equal'])
             self.assertEqual(cfg.MODEL.FusionVFE.OnlineDiffusion.STEPS, 4)
             pillar = namespace['PillarNet'].__new__(namespace['PillarNet'])
             nn.Module.__init__(pillar)
             pillar.virtual, pillar.real_points_only = True, False
             pillar.build_reader(cfg.MODEL.FusionVFE.RadarBackbone)
             self.assertEqual(pillar.reader.ospe.mode, mode)
+            self.assertEqual(pillar.reader.real_encoder[0].in_features, 31)
+            self.assertEqual(pillar.reader.generated_encoder[0].in_features, 31)
+            self.assertTrue(pillar.reader.ospe.foreground_only)
+            self.assertEqual(pillar.reader.ospe.class_weights, (.1, 1., 2., 2.))
             self.assertIsNone(pillar.reader.radar_query_visual_residual)
             run_env = dict(os.environ, TRAIN_DRY_RUN='1', TRAIN_OSPE_MODE=mode, TRAIN_RESUME_CKPT='')
             run_env.pop('TRAIN_GPUS', None)  # Use the user's current default card count.

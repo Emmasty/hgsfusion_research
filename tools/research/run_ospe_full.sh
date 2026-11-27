@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OSPE A/B with the same RHGM-off, RSC and four-step diffusion recipe.
+# Independent OSPE point encoders with the same RHGM-off/RSC/four-step diffusion.
 set -euo pipefail
 ospe_mode="${TRAIN_OSPE_MODE:-direct}"
 ospe_sweeps="${TRAIN_OSPE_SWEEPS:-current}"
@@ -15,5 +15,5 @@ case "$ospe_sweeps" in
 esac
 export TRAIN_CFG="${TRAIN_CFG:-$ospe_config}"
 export TRAIN_OSPE_SWEEPS="$ospe_sweeps"
-export TRAIN_PREFIX="ospe_${ospe_mode}_${ospe_sweeps}_acc${TRAIN_ACCUM_STEPS}_full"
+export TRAIN_PREFIX="ospe_split_fg_${ospe_mode}_${ospe_sweeps}_acc${TRAIN_ACCUM_STEPS}_full"
 exec bash "$(dirname "${BASH_SOURCE[0]}")/run_s1_quality_full.sh"

@@ -1,4 +1,4 @@
-# RHGM-off plus current-sweep OSPE; Reader Query disabled, original count retained.
+# RHGM-off OSPE with independent 31D point encoders and soft foreground features.
 # RHGM-off local XYZ diffusion with RadarSupportedConsensusGate (RSC Gate).
 # Training generation and inference share one DDIM step count.
 # Original HGSFusion DSM is used when the optional RSC_GATE is disabled.
@@ -257,14 +257,16 @@ MODEL:
           IMAGE_CHANNELS: [64, 64, 64, 64]
           HIDDEN_CHANNELS: 32
           EMBEDDING_MODE: direct
+          FOREGROUND_ONLY: true
           SWEEP_MODE: current  # current or all; GT supervision is always current-sweep only.
           DETACH_IMAGE_FEATURES: true
           CURRENT_TIME_EPS: 0.000001
           IGNORE_MARGIN_M: 0.2
           BACKGROUND_MAX_RANGE_M: 30.0
-          BACKGROUND_WEIGHT: 0.1
+          BACKGROUND_WEIGHT: 0.1  # Legacy fallback; CLASS_WEIGHTS takes precedence.
+          CLASS_WEIGHTS: [0.1, 1.0, 2.0, 2.0]  # BG, Car, Pedestrian, Cyclist
           LOSS_WEIGHT: 0.1
-        SHARED_POINT_ENCODER: true
+        SHARED_POINT_ENCODER: false
         GENERATED_POOLING: weighted_max
         INCLUDE_FOREGROUND: true
       BACKBONE:

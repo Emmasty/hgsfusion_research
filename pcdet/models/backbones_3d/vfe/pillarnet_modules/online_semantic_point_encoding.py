@@ -16,28 +16,42 @@ class OnlineSemanticPointEncoding(nn.Module):
         self.image_channels = tuple(config.get('IMAGE_CHANNELS', [64] * 4))
         self.mode = config.get('EMBEDDING_MODE', 'direct')
         self.sweep_mode = config.get('SWEEP_MODE', 'current')
+        self.foreground_only = config.get('FOREGROUND_ONLY', False)
         self.detach_image_features = config.get('DETACH_IMAGE_FEATURES', True)
         self.time_epsilon = float(config.get('CURRENT_TIME_EPS', 1e-6))
         self.ignore_margin = float(config.get('IGNORE_MARGIN_M', .2))
         self.background_range = float(config.get('BACKGROUND_MAX_RANGE_M', 30.))
         self.background_weight = float(config.get('BACKGROUND_WEIGHT', .1))
+        weights = config.get('CLASS_WEIGHTS', [self.background_weight, 1., 1., 1.])
+        if (not isinstance(weights, (list, tuple)) or len(weights) != 4 or
+                any(isinstance(v, bool) or not isinstance(v, (int, float)) or
+                    not math.isfinite(v) or v <= 0 for v in weights)):
+            raise ValueError('OSPE CLASS_WEIGHTS must contain four finite positive weights: BG, Car, Pedestrian, Cyclist')
+        self.class_weights = tuple(float(v) for v in weights)
         self.loss_weight = float(config.get('LOSS_WEIGHT', .1))
         hidden = int(config.get('HIDDEN_CHANNELS', 32))
         if (self.mode not in ('direct', 'learned') or self.sweep_mode not in ('current', 'all') or
                 not self.image_channels or
                 min(self.image_channels) < 1 or hidden < 1 or
                 not isinstance(self.detach_image_features, bool) or
+                not isinstance(self.foreground_only, bool) or
                 not all(math.isfinite(v) for v in (self.time_epsilon, self.ignore_margin,
                     self.background_range, self.background_weight, self.loss_weight)) or
                 self.time_epsilon <= 0 or self.ignore_margin < 0 or self.background_range <= 0 or
                 self.background_weight <= 0 or self.loss_weight <= 0):
             raise ValueError('Invalid OSPE configuration')
+        self.background_weight = self.class_weights[0]
         # Preserve initialization of the existing Reader, backbone and detector.
         with torch.random.fork_rng(devices=[]):
             self.classifier = nn.Sequential(
                 nn.Linear(10 + sum(self.image_channels), hidden), nn.SiLU(), nn.Linear(hidden, 4))
         if self.mode == 'learned':
-            self.semantic_mapping = nn.Parameter(torch.cat((torch.eye(4), torch.zeros(4, 4)), 1))
+            mapping = torch.zeros(4, 8)
+            if self.foreground_only:
+                mapping[1:, :3] = torch.eye(3)
+            else:
+                mapping[:, :4] = torch.eye(4)
+            self.semantic_mapping = nn.Parameter(mapping)
 
     def zero_loss(self):
         # Empty/ignored ranks must still participate in DDP for every OSPE parameter.
@@ -50,8 +64,15 @@ class OnlineSemanticPointEncoding(nn.Module):
         with torch.autocast(device_type=physical.device.type, enabled=False):
             logits = self.classifier(torch.cat((physical.float(), visual.float()), 1)).float()
             probability = logits.softmax(1)
-            embedding = (F.pad(probability, (0, 4)) if self.mode == 'direct'
-                         else probability @ self.semantic_mapping.float())
+            if self.foreground_only:
+                # Preserve four-way classification/CE, but inject only soft
+                # foreground evidence. No threshold removes weak detections.
+                foreground = probability[:, 1:]
+                embedding = (F.pad(foreground, (0, 5)) if self.mode == 'direct'
+                             else foreground @ self.semantic_mapping[1:].float())
+            else:
+                embedding = (F.pad(probability, (0, 4)) if self.mode == 'direct'
+                             else probability @ self.semantic_mapping.float())
         return logits, probability, embedding
 
     def _sample(self, points, batch, batch_index):
@@ -155,7 +176,13 @@ class OnlineSemanticPointEncoding(nn.Module):
         predicted = probability.argmax(1)
         semantic = inputs[:, 19:27].index_copy(0, index, embedding.clamp(-5, 5))
         foreground = inputs[:, 27:28].index_copy(0, index, (predicted != 0).to(inputs.dtype)[:, None])
-        output = torch.cat((inputs[:, :19], semantic, foreground, inputs[:, 28:]), 1)
+        tail = inputs[:, 28:]
+        if self.foreground_only:
+            # Slot 28 was unused for measured points. Keep query validity
+            # separate from foreground existence (27) and provenance (29:31).
+            valid_query = inputs[:, 28:29].index_copy(0, index, inputs.new_ones((len(index), 1)))
+            tail = torch.cat((valid_query, inputs[:, 29:]), 1)
+        output = torch.cat((inputs[:, :19], semantic, foreground, tail), 1)
         if self.training:
             # Injection scope is independent from GT supervision scope. Historical
             # moving returns must never be labelled by the current frame's boxes.
@@ -170,8 +197,7 @@ class OnlineSemanticPointEncoding(nn.Module):
             selected = labels[supervised]
             if len(selected):
                 with torch.autocast(device_type=logits.device.type, enabled=False):
-                    weights = torch.where(selected == 0, logits.new_tensor(self.background_weight),
-                                          logits.new_tensor(1.))
+                    weights = logits.new_tensor(self.class_weights)[selected]
                     ce = F.cross_entropy(logits[supervised].float(), selected, reduction='none')
                     loss = loss + self.loss_weight * (ce * weights).sum() / weights.sum()
             with torch.no_grad():

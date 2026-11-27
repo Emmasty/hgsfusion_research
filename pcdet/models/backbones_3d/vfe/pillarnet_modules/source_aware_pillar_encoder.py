@@ -6,6 +6,7 @@ enter the existing spatial backbone. LiDAR-derived quality labels are optional
 training-only metadata, never point features or inference inputs.
 """
 
+import copy
 import math
 
 import torch
@@ -36,12 +37,20 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.shared_point_encoder = bool(shared_point_encoder)
         self.generated_pooling = generated_pooling
         self.include_foreground = bool(include_foreground)
+        # Sharing weights and selecting the input layout are separate choices.
+        # OSPE always needs the full 31-column layout, including when its
+        # measured and generated encoders have independent parameters.
+        self.full_point_layout = (self.shared_point_encoder or self.include_foreground or
+                                  semantic_conditioning is not None)
         if generated_pooling not in ('weighted_mean', 'weighted_max'):
             raise ValueError('GENERATED_POOLING must be weighted_mean or weighted_max')
-        if self.include_foreground and not self.shared_point_encoder:
-            raise ValueError('Foreground semantic inputs require SHARED_POINT_ENCODER=True')
         if self.shared_point_encoder:
             self.shared_encoder = self._encoder(self.SHARED_FEATURES, num_filters)
+        elif self.full_point_layout:
+            self.real_encoder = self._encoder(self.SHARED_FEATURES, num_filters)
+            # Equal initialization isolates the effect of untying weights and
+            # preserves the initialization/RNG of every downstream module.
+            self.generated_encoder = copy.deepcopy(self.real_encoder)
         else:
             self.real_encoder = self._encoder(self.REAL_FEATURES, num_filters)
             self.generated_encoder = self._encoder(self.GENERATED_FEATURES, num_filters)
@@ -82,9 +91,8 @@ class SourceAwarePillarFeatureNet(nn.Module):
         if visual_residual is not None and not self.shared_point_encoder:
             raise ValueError('Radar-query residual requires the shared point encoder')
         self.ospe = semantic_conditioning
-        if semantic_conditioning is not None:
-            if not self.shared_point_encoder or visual_residual is not None:
-                raise ValueError('OSPE requires shared encoding and a disabled Reader Query module')
+        if semantic_conditioning is not None and visual_residual is not None:
+            raise ValueError('OSPE requires a disabled Reader Query module')
         self.ospe_loss = None
         self.metrics = {}
         self.quality_loss = None
@@ -242,7 +250,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         return raw | foreground if self.include_foreground else raw
 
     def _shared_measured_input(self, points, basic):
-        """Use the same physical slots for measured and generated evidence.
+        """Pack measured evidence into the full point-encoder input layout.
 
         Raw semantic placeholders are not class predictions. Foreground copies
         carry their original eight semantic channels; neither teacher errors nor
@@ -262,6 +270,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         return features.clamp(-5, 5)
 
     def _shared_generated_input(self, features):
+        """Append provenance bits for either full-layout point encoder."""
         flags = features.new_zeros((len(features), 2))
         flags[:, 1] = 1
         return torch.cat((features, flags), dim=1)
@@ -284,7 +293,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         real_features = torch.cat((real_points[:, :3] / self.xyz_scale,
                                    real_points[:, 3:7] / self.attribute_scale,
                                    self._center_offsets(real_points[:, :3])), dim=1).clamp(-5, 5)
-        if self.shared_point_encoder:
+        if self.full_point_layout:
             real_features = self._shared_measured_input(real_points, real_features)
         generated_points = points[valid & ~real]
         if not len(generated_points):
@@ -371,7 +380,9 @@ class SourceAwarePillarFeatureNet(nn.Module):
             real_encoded, generated_encoded = encoded.split([len(real_input), len(generated_input)])
         else:
             real_encoded = self.real_encoder(real_input)
-            generated_encoded = self.generated_encoder(generated_input)
+            encoder_input = (self._shared_generated_input(generated_input)
+                             if self.full_point_layout else generated_input)
+            generated_encoded = self.generated_encoder(encoder_input)
         visual_metrics = {}
         if self.radar_query_visual_residual is not None:
             if visual_context is None:

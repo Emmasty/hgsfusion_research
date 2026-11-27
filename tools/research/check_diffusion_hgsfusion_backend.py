@@ -27,13 +27,24 @@ def assert_backend_matches(cfg):
         reader = normalized.MODEL.FusionVFE.RadarBackbone.READER
         reader.pop('OSPE')
         assert not cfg.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM
-        assert reader.SHARED_POINT_ENCODER
+        assert isinstance(reader.SHARED_POINT_ENCODER, bool), 'OSPE SHARED_POINT_ENCODER must be boolean'
         assert not reader.get('RADAR_QUERY_VISUAL_RESIDUAL', {}).get('ENABLED', False)
         assert ospe.EMBEDDING_MODE in ('direct', 'learned')
         assert ospe.get('SWEEP_MODE', 'current') in ('current', 'all'), 'OSPE SWEEP_MODE must be current or all'
         assert ospe.IMAGE_CHANNELS == [cfg.MODEL.FusionVFE.ImageVFE.FFN.CHANNEL_REDUCE.out_channels] * 4
         assert ospe.DETACH_IMAGE_FEATURES and ospe.CURRENT_TIME_EPS > 0
+        assert isinstance(ospe.get('FOREGROUND_ONLY', False), bool)
+        weights = ospe.get('CLASS_WEIGHTS', [ospe.get('BACKGROUND_WEIGHT', .1), 1., 1., 1.])
+        assert isinstance(weights, (list, tuple)) and len(weights) == 4
+        assert all(isinstance(w, (int, float)) and not isinstance(w, bool) and
+                   math.isfinite(w) and w > 0 for w in weights), 'Invalid OSPE CLASS_WEIGHTS'
         reference = cfg_from_yaml_file(str(ROOT / 'tools/cfgs/hgsfusion/hgsfusion_vod_consistency_dsm.yaml'), EasyDict())
+        reader_changes = {}
+        reference_reader = reference.MODEL.FusionVFE.RadarBackbone.READER
+        if reader.SHARED_POINT_ENCODER != reference_reader.SHARED_POINT_ENCODER:
+            reader_changes['MODEL.FusionVFE.RadarBackbone.READER.SHARED_POINT_ENCODER'] = dict(
+                recorded=reference_reader.SHARED_POINT_ENCODER, current=reader.SHARED_POINT_ENCODER)
+            reader.SHARED_POINT_ENCODER = reference_reader.SHARED_POINT_ENCODER
         for key in ('ROOT_DIR', 'LOCAL_RANK', 'TAG', 'EXP_GROUP_PATH'):
             normalized.pop(key, None)
         # Batch-size experiments may tune peak LR. Normalize this field only in
@@ -45,11 +56,17 @@ def assert_backend_matches(cfg):
         if current_lr != reference_lr:
             optimization_changes['OPTIMIZATION.LR'] = dict(recorded=reference_lr, current=current_lr)
             normalized.OPTIMIZATION.LR = reference_lr
-        assert normalized == reference, 'OSPE recipe changes more than measured-point semantic conditioning'
+        assert normalized == reference, 'OSPE recipe changes more than declared point encoding and semantic conditioning'
         contract = assert_backend_matches(normalized)
-        contract.update(ospe=dict(ospe), ospe_base_config_equal=not optimization_changes,
-                        ospe_base_except_declared_optimization_equal=True,
+        contract.update(ospe=dict(ospe), ospe_base_config_equal=not optimization_changes and not reader_changes,
+                        ospe_base_except_declared_optimization_equal=not reader_changes,
+                        ospe_base_except_declared_changes_equal=True,
                         ospe_declared_optimization_changes=optimization_changes,
+                        ospe_declared_reader_changes=reader_changes,
+                        ospe_separate_point_encoders=not cfg.MODEL.FusionVFE.RadarBackbone.READER.SHARED_POINT_ENCODER,
+                        ospe_foreground_only=ospe.get('FOREGROUND_ONLY', False),
+                        ospe_measured_validity_slot=28 if ospe.get('FOREGROUND_ONLY', False) else None,
+                        ospe_point_encoder_input_dims=dict(measured=31, generated=31, quality=29),
                         ospe_current_sweep_only=ospe.get('SWEEP_MODE', 'current') == 'current',
                         ospe_supervise_current_sweep_only=True, ospe_preserve_raw_count=True,
                         state_experiment_except_declared_changes_equal=False)
