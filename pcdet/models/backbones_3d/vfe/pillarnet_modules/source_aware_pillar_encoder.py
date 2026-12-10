@@ -22,7 +22,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
 
     def __init__(self, num_filters, pillar_size, pc_range, gate_init=0.1, quality_config=None,
                  shared_point_encoder=False, generated_pooling='weighted_mean', include_foreground=False,
-                 visual_residual=None, semantic_conditioning=None):
+                 visual_residual=None, semantic_conditioning=None, online_mask_semantic=None):
         super().__init__()
         if not num_filters or not 0 < gate_init < 1:
             raise ValueError('num_filters must be nonempty and 0 < gate_init < 1')
@@ -41,7 +41,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
         # OSPE always needs the full 31-column layout, including when its
         # measured and generated encoders have independent parameters.
         self.full_point_layout = (self.shared_point_encoder or self.include_foreground or
-                                  semantic_conditioning is not None)
+                                  semantic_conditioning is not None or online_mask_semantic is not None)
         if generated_pooling not in ('weighted_mean', 'weighted_max'):
             raise ValueError('GENERATED_POOLING must be weighted_mean or weighted_max')
         if self.shared_point_encoder:
@@ -93,6 +93,9 @@ class SourceAwarePillarFeatureNet(nn.Module):
         self.ospe = semantic_conditioning
         if semantic_conditioning is not None and visual_residual is not None:
             raise ValueError('OSPE requires a disabled Reader Query module')
+        self.online_mask_semantic = online_mask_semantic
+        if online_mask_semantic is not None and (semantic_conditioning is not None or visual_residual is not None):
+            raise ValueError('ONLINE_MASK_SEMANTIC cannot be combined with OSPE or Reader Query visual residual')
         self.ospe_loss = None
         self.metrics = {}
         self.quality_loss = None
@@ -358,6 +361,36 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 ospe_current_valid_fraction=totals['current_valid_points'] / totals['current_points'].clamp_min(1),
                 ospe_history_valid_fraction=totals['history_valid_points'] / totals['history_points'].clamp_min(1),
                 ospe_accuracy=totals['correct_points'] / totals['supervised_points'].clamp_min(1))
+        online_mask_metrics = {}
+        mask_copy_index = xyz_empty = points_list[0].new_empty(0, dtype=torch.long) if points_list else torch.empty(0, dtype=torch.long)
+        mask_copy_sem = mask_copy_weight = None
+        if self.online_mask_semantic is not None:
+            if visual_context is None:
+                raise ValueError('ONLINE_MASK_SEMANTIC Reader requires diffusion mask/calibration context')
+            hit_indices, hit_sems, hit_weights, totals = [], [], [], {}
+            offset = 0
+            for b, points in enumerate(points_list):
+                valid = (torch.isfinite(points[:, :3]).all(1) &
+                         (points[:, :3] >= self.pc_range[:3]).all(1) &
+                         (points[:, :3] < self.pc_range[3:]).all(1))
+                measured = points[valid & self._measured_mask(points)]
+                hit_local, sem_8d, fg_weight, metrics = self.online_mask_semantic(measured, visual_context, b)
+                if len(hit_local):
+                    hit_indices.append(hit_local + offset)
+                    hit_sems.append(sem_8d)
+                    hit_weights.append(fg_weight)
+                offset += len(frames[b][2])
+                for name, value in metrics.items():
+                    totals[name] = totals.get(name, 0) + value.detach()
+            if hit_indices:
+                mask_copy_index = torch.cat(hit_indices)
+                mask_copy_sem = torch.cat(hit_sems)
+                mask_copy_weight = torch.cat(hit_weights)
+            online_mask_metrics = {'online_mask_' + name: value for name, value in totals.items()}
+            online_mask_metrics.update(
+                online_mask_valid_fraction=totals['valid_points'] / totals['query_points'].clamp_min(1),
+                online_mask_hit_fraction=totals['hit_points'] / totals['valid_points'].clamp_min(1),
+                online_mask_score_mean=totals['score_sum'] / totals['hit_points'].clamp_min(1))
         xyz = torch.cat([frame[0] for frame in frames])
         real_mask = torch.cat([frame[1] for frame in frames])
         real_input = torch.cat([frame[2] for frame in frames])
@@ -374,6 +407,24 @@ class SourceAwarePillarFeatureNet(nn.Module):
                                occupied % width), dim=1).int()
         count = len(occupied)
         real_index, generated_index = point_to_pillar[real_mask], point_to_pillar[~real_mask]
+        real_pool_index = real_index
+        online_fg_index = xyz.new_empty(0, dtype=torch.long)
+        online_fg_weight = xyz.new_empty(0)
+        if self.online_mask_semantic is not None and len(mask_copy_index):
+            online_fg_index = real_index[mask_copy_index]
+            online_fg_weight = mask_copy_weight.to(xyz.dtype)
+            if self.online_mask_semantic.dual_amax:
+                copy_fields = real_input.new_zeros((len(mask_copy_index), 4))
+                copy_fields[:, 0] = mask_copy_weight.to(real_input.dtype)
+                copies = torch.cat((real_input[mask_copy_index, :19],
+                                    mask_copy_sem.to(real_input.dtype), copy_fields), dim=1).clamp(-5, 5)
+                real_input = torch.cat((real_input, copies), dim=0)
+                real_pool_index = torch.cat((real_index, online_fg_index))
+            else:
+                real_input = real_input.clone()
+                real_input[mask_copy_index, 19:27] = mask_copy_sem.to(real_input.dtype)
+                real_input[mask_copy_index, 27] = mask_copy_weight.to(real_input.dtype)
+                real_input = real_input.clamp(-5, 5)
         if self.shared_point_encoder:
             encoded = self.shared_encoder(torch.cat((real_input,
                 self._shared_generated_input(generated_input)), dim=0))
@@ -411,9 +462,11 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 'rqvr_gain': self.radar_query_visual_residual.gain_logit.detach().sigmoid(),
             }
         real_features = xyz.new_zeros((count, self.out_channels)).scatter_reduce(
-            0, real_index[:, None].expand_as(real_encoded), real_encoded,
+            0, real_pool_index[:, None].expand_as(real_encoded), real_encoded,
             reduce='amax', include_self=True)
         real_count = xyz.new_zeros(count).index_add(0, real_index, xyz.new_ones(len(real_index)))
+        if len(online_fg_index):
+            real_count = real_count.index_add(0, online_fg_index, online_fg_weight)
         generated_count = xyz.new_zeros(count).index_add(
             0, generated_index, xyz.new_ones(len(generated_index)))
         quality_metrics = {}
@@ -453,8 +506,10 @@ class SourceAwarePillarFeatureNet(nn.Module):
             self.metrics = scalar_metrics_to_python({
                 'pillar_real_points': real_mask.sum(),
                 'pillar_generated_points': (~real_mask).sum(),
-                'pillar_foreground_points': sum(((p[:, -2] <= .5) & (p[:, -1] <= .5)).sum()
-                                               for p in points_list) if self.include_foreground else 0,
+                'pillar_foreground_points': (
+                    len(online_fg_index) if self.online_mask_semantic is not None else
+                    sum(((p[:, -2] <= .5) & (p[:, -1] <= .5)).sum() for p in points_list)
+                    if self.include_foreground else 0),
                 'pillar_real_cells': real_present.sum(),
                 'pillar_generated_cells': generated_present.sum(),
                 'pillar_generated_only_cells': (~real_present & generated_present).sum(),
@@ -468,6 +523,7 @@ class SourceAwarePillarFeatureNet(nn.Module):
                 **quality_metrics,
                 **visual_metrics,
                 **ospe_metrics,
+                **online_mask_metrics,
             })
         return fused, indices
 
