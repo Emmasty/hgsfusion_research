@@ -111,6 +111,26 @@ class OnlineRadarDiffusion(nn.Module):
         self.schedule = DepthSchedule()
         self.samples_per_anchor = int(config.get('SAMPLES_PER_ANCHOR', 4))
         self.max_anchors = int(config.get('MAX_ANCHORS', 256))
+        anchor_cfg = config.get('ANCHOR_SELECTION', {})
+        fg_enabled = anchor_cfg.get('ENABLED', False)
+        fg_quota_ratio = anchor_cfg.get('FG_QUOTA_RATIO', 0.75)
+        fg_min_score = anchor_cfg.get('MIN_MASK_SCORE', 0.3)
+        fg_bev_dedup = anchor_cfg.get('BEV_DEDUP_CELL_M', 0.0)
+        if not isinstance(fg_enabled, bool):
+            raise ValueError('ANCHOR_SELECTION ENABLED must be boolean')
+        if (isinstance(fg_quota_ratio, bool) or not isinstance(fg_quota_ratio, (int, float)) or
+                not math.isfinite(fg_quota_ratio) or not 0.0 <= float(fg_quota_ratio) <= 1.0):
+            raise ValueError('ANCHOR_SELECTION FG_QUOTA_RATIO must be in [0, 1]')
+        if (isinstance(fg_min_score, bool) or not isinstance(fg_min_score, (int, float)) or
+                not math.isfinite(fg_min_score) or not 0.0 <= float(fg_min_score) <= 1.0):
+            raise ValueError('ANCHOR_SELECTION MIN_MASK_SCORE must be in [0, 1]')
+        if (isinstance(fg_bev_dedup, bool) or not isinstance(fg_bev_dedup, (int, float)) or
+                not math.isfinite(fg_bev_dedup) or float(fg_bev_dedup) < 0.0):
+            raise ValueError('ANCHOR_SELECTION BEV_DEDUP_CELL_M must be finite and nonnegative')
+        self.fg_anchor_priority = fg_enabled
+        self.fg_quota_ratio = float(fg_quota_ratio)
+        self.fg_min_mask_score = float(fg_min_score)
+        self.fg_bev_dedup_m = float(fg_bev_dedup)
         if 'STEPS' in config:
             if 'STEPS_TRAIN' in config or 'STEPS_EVAL' in config:
                 raise ValueError('Use shared STEPS or legacy STEPS_TRAIN/STEPS_EVAL, not both')
@@ -200,6 +220,7 @@ class OnlineRadarDiffusion(nn.Module):
         self.register_buffer('raw_scale', torch.tensor([50, 25, 3, 20, 10, 10, 4], dtype=torch.float32))
         self.loss = None
         self.metrics = {}
+        self._frame_metrics = {}
 
     def train(self, mode=True):
         super().train(mode)
@@ -576,6 +597,119 @@ class OnlineRadarDiffusion(nn.Module):
         loss = self.noise_weight * noise_loss + self.set_weight * set_loss
         return virtual, loss, (len(virtual), matched_count, int(supported.sum())), (noise_loss.detach(), zero.detach()), meta
 
+    def _select_anchors(self, xyz_all, batch_dict, batch_index, generator):
+        total = len(xyz_all)
+        if not self.fg_anchor_priority:
+            if total <= self.max_anchors:
+                return torch.arange(total, device=xyz_all.device)
+            if self.training:
+                return torch.randperm(total, device=xyz_all.device, generator=generator)[:self.max_anchors]
+            return torch.linspace(0, total - 1, self.max_anchors, device=xyz_all.device).long()
+
+        r2c = batch_dict['trans_lidar_to_cam'][batch_index].float()
+        p2 = batch_dict['trans_cam_to_img'][batch_index].float()
+        uv, depth = self.project(xyz_all, r2c, p2)
+        score_map = batch_dict['diffusion_mask_score_map'][batch_index]
+        class_map = batch_dict['diffusion_mask_class_map'][batch_index]
+        map_h, map_w = score_map.shape
+        if class_map.shape != (map_h, map_w):
+            raise ValueError('Misaligned diffusion_mask_score_map and diffusion_mask_class_map')
+        image = batch_dict['images'][batch_index]
+        img_h, img_w = image.shape[-2:]
+        frame_h, frame_w = batch_dict.get(
+            'image_shape', image.new_tensor([[img_h, img_w]]).expand(batch_dict['batch_size'], -1)
+        )[batch_index]
+        bound_h = min(int(frame_h), map_h)
+        bound_w = min(int(frame_w), map_w)
+
+        px = uv.round().long()
+        in_image = (torch.isfinite(uv).all(dim=1) & (depth > 0.1) &
+                    (uv[:, 0] >= 0) & (uv[:, 0] < bound_w) &
+                    (uv[:, 1] >= 0) & (uv[:, 1] < bound_h) &
+                    (px[:, 0] >= 0) & (px[:, 0] < bound_w) &
+                    (px[:, 1] >= 0) & (px[:, 1] < bound_h))
+
+        fg_mask = torch.zeros(total, dtype=torch.bool, device=xyz_all.device)
+        fg_scores = torch.zeros(total, dtype=torch.float32, device=xyz_all.device)
+        if in_image.any():
+            valid_idx = in_image.nonzero(as_tuple=True)[0]
+            vx, vy = px[valid_idx, 0], px[valid_idx, 1]
+            scores = score_map[vy, vx].float() / 255.0
+            classes = class_map[vy, vx].long()
+            hit = (classes > 0) & (classes <= 8) & (scores >= self.fg_min_mask_score)
+            fg_hit_idx = valid_idx[hit]
+            fg_mask[fg_hit_idx] = True
+            fg_scores[fg_hit_idx] = scores[hit]
+
+        fg_raw_count = int(fg_mask.sum())
+        if total <= self.max_anchors:
+            self._frame_metrics.update(
+                diffusion_anchor_fg_pool=fg_raw_count,
+                diffusion_anchor_fg_selected=fg_raw_count,
+                diffusion_anchor_bg_selected=total - fg_raw_count,
+            )
+            return torch.arange(total, device=xyz_all.device)
+
+        fg_pool = fg_mask.nonzero(as_tuple=True)[0]
+        if self.fg_bev_dedup_m > 0.0 and len(fg_pool) > 1:
+            order = torch.argsort(fg_scores[fg_pool], descending=True, stable=True)
+            ordered = fg_pool[order]
+            cells = (xyz_all[ordered, :2] / self.fg_bev_dedup_m).floor().long()
+            _, inv = torch.unique(cells, dim=0, return_inverse=True)
+            pos = torch.arange(len(ordered), device=xyz_all.device)
+            first = torch.full((len(ordered),), len(ordered), dtype=torch.long, device=xyz_all.device)
+            first.scatter_reduce_(0, inv, pos, reduce='amin', include_self=True)
+            fg_pool = ordered[first[first < len(ordered)]].sort().values
+
+        fg_quota = min(self.max_anchors, max(0, int(self.max_anchors * self.fg_quota_ratio + 1e-6)))
+        if len(fg_pool) <= fg_quota:
+            chosen_fg = fg_pool
+        elif self.training:
+            perm = torch.randperm(len(fg_pool), device=xyz_all.device, generator=generator)[:fg_quota]
+            chosen_fg = fg_pool[perm]
+        else:
+            top = torch.argsort(fg_scores[fg_pool], descending=True, stable=True)[:fg_quota]
+            chosen_fg = fg_pool[top]
+
+        need = self.max_anchors - len(chosen_fg)
+        bg_pool = (~fg_mask).nonzero(as_tuple=True)[0]
+        if need == 0:
+            chosen_bg = chosen_fg[:0]
+        elif len(bg_pool) >= need:
+            if len(bg_pool) == need:
+                chosen_bg = bg_pool
+            elif self.training:
+                perm = torch.randperm(len(bg_pool), device=xyz_all.device, generator=generator)[:need]
+                chosen_bg = bg_pool[perm]
+            else:
+                lin = torch.linspace(0, len(bg_pool) - 1, need, device=xyz_all.device).long()
+                chosen_bg = bg_pool[lin]
+        else:
+            # All non-mask points fit; fill any residual slots from dedup-dropped foreground points.
+            extra_need = need - len(bg_pool)
+            avail = torch.ones(total, dtype=torch.bool, device=xyz_all.device)
+            avail[chosen_fg] = False
+            avail[bg_pool] = False
+            extra_pool = avail.nonzero(as_tuple=True)[0]
+            if len(extra_pool) <= extra_need:
+                chosen_extra = extra_pool
+            elif self.training:
+                perm = torch.randperm(len(extra_pool), device=xyz_all.device, generator=generator)[:extra_need]
+                chosen_extra = extra_pool[perm]
+            else:
+                top = torch.argsort(fg_scores[extra_pool], descending=True, stable=True)[:extra_need]
+                chosen_extra = extra_pool[top]
+            chosen_bg = torch.cat((bg_pool, chosen_extra))
+
+        selected = torch.cat((chosen_fg, chosen_bg)).sort().values
+        fg_selected_count = int(fg_mask[selected].sum())
+        self._frame_metrics.update(
+            diffusion_anchor_fg_pool=len(fg_pool),
+            diffusion_anchor_fg_selected=fg_selected_count,
+            diffusion_anchor_bg_selected=len(selected) - fg_selected_count,
+        )
+        return selected
+
     def _one_frame(self, batch_dict, batch_index):
         self._frame_metrics = {}
         points = batch_dict['points']
@@ -595,13 +729,7 @@ class OnlineRadarDiffusion(nn.Module):
         generator = self._pilot_rng(batch_dict, batch_index, 0, radar.device)
         original_rng = self._pilot_rng(batch_dict, batch_index, 1, radar.device)
         weak_rng = self._pilot_rng(batch_dict, batch_index, 2, radar.device)
-        if self.training and len(radar) > self.max_anchors:
-            selected = torch.randperm(len(radar), device=radar.device, generator=generator)[:self.max_anchors]
-        elif not self.training and len(radar) > self.max_anchors:
-            selected = torch.linspace(0, len(radar) - 1, self.max_anchors,
-                                      device=radar.device).long()
-        else:
-            selected = torch.arange(len(radar), device=radar.device)
+        selected = self._select_anchors(xyz_all, batch_dict, batch_index, generator)
         anchors = radar[selected]
         anchor_xyz = xyz_all[selected]
         if not self.training:

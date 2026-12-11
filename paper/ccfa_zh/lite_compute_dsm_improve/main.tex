@@ -1,0 +1,209 @@
+% !TeX program = xelatex
+\documentclass[UTF8,11pt,a4paper,fontset=fandol]{ctexart}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,tabularx,float,microtype}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\emptycell}{\textemdash}
+\setlength{\emergencystretch}{2em}
+\setlength{\parskip}{2pt}
+\author{}\date{}
+
+
+\title{实测雷达支持下的跨模态一致性门控与局部点集扩散三维检测}
+\begin{document}\maketitle
+\begin{abstract}
+雷达回波稀疏时，直接用雷达占用概率乘以图像特征，可能同时压低缺乏回波但具有视觉证据的前景。另一方面，若以生成点填补回波间隙，新增点所携带的估计误差又可能影响占用判断。本文研究一种在点编码与鸟瞰融合两个阶段区分实测信息和生成信息的方法。模型以实测回波为锚，利用多尺度图像上下文对局部点集的三维位移进行扩散去噪。用共享编码器将原始点、实测前景副本和生成点映射到同一特征空间，再按来源分别聚合。在鸟瞰平面上，两路占用头给出有符号的一致性修正，仅由原始雷达落点决定修正的空间强度。本文给出基于 View-of-Delft 的对照方案，分别检验点集几何、融合门控和采样开销对检测的影响。
+\end{abstract}
+\noindent\textbf{关键词}\quad 雷达相机融合、三维目标检测、局部点集扩散、鸟瞰图、占用门控
+\section{引言}
+城市道路中的汽车、行人和骑行者在图像上可能具有清晰轮廓，却只产生少量可用于定位的雷达回波。以单格为例，图像分支可能把行人的躯干投影到相邻几格，而雷达只在其中一格记录反射。若把其余各格的低雷达占用解释为背景，简单乘法会一并削弱视觉响应。反过来，倘若所有由该回波生成的点都能独立增强门控，同一测量便可在多个位置重复充当证据。如何利用补充几何，又保留对测量来源的区分，是本文关注的问题。
+
+HGSFusion 将混合雷达点生成和空间、模态同步结合起来，为研究上述两种作用提供了统一的检测骨架\cite{hgs}。本文沿用图像投影、柱状雷达骨干和锚框检测头，把改动集中于局部点集生成、来源聚合和图像 BEV 调制。点级路径估计物体附近可能出现的局部几何。格级路径分别判断两种模态是否共同支持前景或背景，以及该位置附近是否存在真实回波。即使没有新增原始测量，生成点也能改变雷达特征。只有原始回波可以扩大门控的空间支持。
+
+本文的技术内容包括有界三维残差扩散、带来源标志的共享点编码与分组池化，以及受观测约束的有符号一致性门控。为区分共享编码带来的参数变化和在线生成引入的推理成本，实验分别记录精度、去噪调用次数、显存与延迟。
+\section{相关工作}
+\paragraph{混合点生成与点柱表示。} HGSFusion 利用回波测角误差及图像语义构造混合雷达点，并在 BEV 中同步两种模态\cite{hgs}。PointPillars 将非空柱内点集压缩成定长表示，再在平面上提取特征\cite{pillar}。本文沿用按柱聚合的空间组织，但将新增几何视为带质量权重的观测假设。实测前景副本携带语义，生成点携带几何先验，两者可以位于同一柱内，其证据性质仍有差别。
+\paragraph{条件生成与融合。} DDIM 从训练噪声表中抽取较少的反向步来生成样本\cite{ddim}。本文将其变量限定为候选附近的三维位移，使每次反向更新都可以投影回图像重新取证。该过程处理局部几何不确定性。占用门控则处理网格上两种模态的意见与实测支持，两者的训练目标和作用位置不同。
+\section{方法}
+\subsection{观测、坐标与检测路径}
+单幅 RGB 图像由 DeepLabV3 的 ResNet101 骨干提取四层特征，原通道数依次为 256、512、1024 和 2048，各经独立的 $1\times1$ 卷积压缩至 64。后两层采用空洞卷积，四组特征覆盖不同感受野。它们不对应四次连续减半的分辨率。利用相机标定将三维网格投影至各层特征，采样后按通道投影、沿高度压缩，得到鸟瞰图（BEV）表示。该配置冻结图像骨干参数，保留可训练的降维层，关闭显式图像深度分类。雷达输入为五帧累积点，每点包含三维坐标、雷达散射截面、径向速度、运动补偿速度和时间属性。
+整体检测流程见图~\ref{fig:arch}。
+\begin{figure}[H]\centering\includegraphics[width=\linewidth]{architecture.png}
+\caption{Lite Compute 的检测路径示意。图像编码同时服务于视锥到体素投影（F2V）与条件扩散，蓝线标出扩散的视觉条件。图像和点云为结构示意。RHGM 前景副本来自实测点。生成点由在线去噪产生。共享读入层之后，雷达 BEV 一路预测占用，一路直接参与最终融合。}\label{fig:arch}\end{figure}
+
+本分支复用采用 Swin-L 骨干的 Mask2Former 离线实例分割产物\cite{mask2former}。一种是 RHGM 缓存中的实测前景副本，具有与测量一致的几何和八类语义独热码。另一种是类别图及量化实例分数图，服务于扩散候选的软排序和属性构造。分数来自覆盖像素的实例，不能直接解释为校准后的逐像素后验。离线 RHGM 生成的虚拟坐标不进入本配置。因此原始回波、实测副本和在线生成点具有三种不同的来源标记。
+
+\subsection{以雷达回波为锚的局部点集扩散}
+一帧内从原始回波中选取至多 $A=256$ 个锚点。点数超出预算时，训练随机选取，推理按输入顺序等间隔取样。先撤销训练中的三维增强，再在雷达球坐标系中为每个源构造八个候选，距离、方位角、俯仰角扰动的标准差分别为 $0.4$ m、$1^\circ$ 和 $0.5^\circ$。保留首个候选槽，其他提议综合候选顺序、掩膜分数、类别支持与图像亮度质量排序。每源最多保留四个，投影或几何无效的候选会被剔除。因此 $Q\le4A\le1024$ 是一帧的候选预算，实际输出点数随场景变化。五帧累积回波中的同一物体可以提供多个锚点，单源预算并不能保证逐物体均匀覆盖。
+
+对候选先验 $q_j$，条件向量记录源点坐标与四个物理属性、至多八个近邻的相对坐标均值及标准差、候选相对源点位移、源点相机深度、候选归一化像素坐标与相对投影偏移，以及掩膜与亮度两个槽。启用图像交叉注意力时，后两槽置零并补齐旧接口的十六维占位，经 $39\to64\to64$ 条件网络提取描述。再拼接由该描述预测并归一化的参考深度标量，得到 $c_j\in\mathbb R^{65}$。掩膜仍参与提议排序和生成点属性赋值。四层图像特征分别在投影点周围采样 $3\times3$ 邻域，将尺度嵌入和相对位置嵌入加入采样值，形成每候选 $36$ 个局部视觉词元。
+
+设 $y_j$ 为教师匹配的三维位置。用 $s=2$ m 将位移归一化，按同源组共享时间步 $t$ 加噪。
+\begin{equation}
+ z_{0j}=(y_j-q_j)/s,\qquad z_{tj}=\sqrt{\bar\alpha_t}z_{0j}+\sqrt{1-\bar\alpha_t}\,\epsilon_j,\quad \epsilon_j\sim\mathcal N(0,I_3).
+\end{equation}
+训练噪声表含 100 个时间步，$\beta_t$ 从 $10^{-4}$ 线性增加至 $0.1$，$\bar\alpha_t$ 为 $1-\beta$ 的累计乘积。候选的网络输入由 $c_j$、三维带噪状态、三维候选相对源偏移和十六维时间编码拼成，共 87 维。查询投影到 64 维后，四头自注意力仅在同源有效候选之间交互，接 $64\to128\to64$ 前馈网络。由此得到的点查询再通过四头交叉注意力读取自身的视觉词元。雷达头和图像头各预测三维噪声。以 $m_j$ 表示候选是否具有有效图像词元，$u_j$ 表示图像上下文的质量系数，$g_{\rm img}$ 为初值 0.1 的可学习增益，则 $\hat\epsilon_j=\hat\epsilon^r_j+g_{\rm img}m_j u_j\hat\epsilon^i_j$。训练时按帧以 0.15 的概率丢弃图像上下文，使雷达路径也能单独承担去噪。
+
+生成过程从三维高斯噪声开始，采用 DDIM 更新\cite{ddim}。对相邻的反向采样时刻 $t>t'$，先用噪声估计 $\hat\epsilon_t$ 反解干净残差，再更新带噪状态。
+\begin{align}
+ \hat z_0&=\mathcal B_{3\,\mathrm m/s}
+  \left(\frac{z_t-\sqrt{1-\bar\alpha_t}\,\hat\epsilon_t}{\sqrt{\bar\alpha_t}}\right),\\
+ z_{t'}&=\sqrt{\bar\alpha_{t'}}\hat z_0+
+          \sqrt{1-\bar\alpha_{t'}}\,\hat\epsilon_t ,
+\end{align}
+其中 $\mathcal B_r(x)$ 将 $x$ 投影到半径为 $r$ 的欧氏球内，使估计位移的物理长度至多为 3 m。末步直接输出干净残差。
+
+归一化时间低于或等于 0.35 时，若存在可用图像上下文，用初次估计的干净坐标重新投影并刷新局部键值，在原时间和原状态上再做一次噪声估计。刷新位置停止梯度，刷新得到的图像特征仍可参与学习。最终生成位置为 $q_j+s\hat z_{0j}$。若点越过相机视野、检测范围，或其雷达距离与源点距离相差超过 2 m，则依次缩短位移直至满足约束。零位移回退仍无效时移除该点。这允许候选在三个坐标上联合修正，同时保留与源回波的距离联系。
+
+\subsection{局部几何教师与生成点可靠性}
+仅在训练阶段，将同步激光雷达点变换到雷达坐标并按 0.1 m 体素去重。对每个源组，以候选中心为查询，在 1.5 m 内寻找测量种子，从种子周围 0.6 m 内取局部点集 $Y$。在距离约束内保留 4 至 32 个支持点。监督不足的组跳过几何损失。最远点采样给出组内目标，枚举至多四个候选的排列，选择满足位移限制的最小代价对应。匹配由候选先验确定，避免生成结果改变其自身的回归标签。
+
+令 $P$ 为有效组的生成集合，$d(x,Y)=\min_{y\in Y}\|x-y\|_2$，$\rho$ 为转折点 0.5 m 的平滑 L1 函数。单组集合项为
+\begin{equation}
+ \ell_{\rm set}=\frac{1}{2|P|}\sum_{p\in P}\rho(d(p,Y))
+ +\frac{1}{2|Y|}\sum_{y\in Y}\rho(d(y,P)).
+\end{equation}
+第一项约束生成点与实测表面的距离，第二项惩罚生成点集中在少数位置而遗漏局部支持。噪声均方误差和集合损失按有效教师权重汇总。对每个生成点，以 $u_p=\exp[-d(p,Y)^2/(2\sigma^2)]$、$\sigma=0.5$ m 为软目标，训练独立的质量预测头。该头读取停止梯度的 29 维描述，以加权二元交叉熵监督。检测分支使用停止梯度的质量概率。推理时该概率完全由点描述计算。
+
+\subsection{共享读入层、分源池化与计算分解}
+所有点被映射到统一的 31 维槽位，末两位区分原始点 $(1,1)$、实测前景副本 $(0,0)$ 和生成点 $(0,1)$。描述中保留位置与柱心偏移、源锚偏移、深度变化、几何先验、源点物理量、多普勒可信度及语义属性。原始点的语义输入为零。前景副本使用八类独热码。生成点在最终位置查询类别并用实例分数缩放。实测回波的径向速度是物理测量，生成点只能继承源上下文并获得带置信度的投影速度。统一槽位使同一线性层、层归一化和 ReLU 可以将所有点映射至 32 维，而仍可通过类型标志区分缺失量和实测量。
+
+在柱 $v$ 内，原始点与前景副本逐通道取最大值得到 $m_v$。设生成点 $j$ 的预测质量为 $r_j$、几何先验分数为 $h_j$、其源组全帧有效点数为 $n_{a(j)}$，则生成聚合为
+\begin{equation}
+ w_j=r_j h_j/n_{a(j)},\qquad v_g=\max_{j\in v,\,j\text{ 为生成点}}w_j\phi(x_j).
+\end{equation}
+同一源的点落入不同柱时仍共享分母。增加同源样本数量不会线性增加其总权重。将 $m_v,v_g$、两路存在标志、实测计数的对数和生成权重和拼成 68 维向量，经门控网络得到 32 维系数 $g_v$，输出 $m_v+g_v\odot Wv_g$。门初值为 0.1。稀疏柱骨干依次形成分辨率为 320、160、80 的三层方形平面特征，颈部网络逐级上采样和拼接，恢复 128 通道的全分辨率雷达 BEV。
+
+图像侧的四尺度 F2V 在逻辑上将采样体 $V_l$ 拼成 256 通道后做线性投影。将对应卷积权重按输入通道切为 $W_l$，可得 $W[V_1;\ldots;V_4]=\sum_l W_lV_l$。因此实现可以逐尺度累加，随后统一执行归一化与激活。高度压缩同理，将 $128\times31$ 个通道的投影按组求和。训练允许重算中间激活。该等价关系约束算子输出，速度与峰值显存仍需在相同硬件上实测。训练生成使用 4 个 DDIM 步，推理使用 8 个。当每个低噪声步骤均刷新图像时，两种配置分别可调用去噪器 6 次和 11 次。
+
+\subsection{由原始观测限定的一致性门控}
+图像与雷达在统一网格上分别给出 $I,R\in\mathbb R^{128\times320\times320}$。雷达头以逐点卷积、膨胀率为 6 的 $3\times3$ 卷积及后续空间卷积预测前景占用概率 $P_r$。图像头经 $128\to32$ 逐点卷积、深度逐通道 $3\times3$ 卷积和单通道投影得到 $P_i$。两头均以三维真值框在地平面上的旋转足迹并集作为训练标签。该标签标记目标覆盖区域，车辆内部某个栅格可以属于前景，即使该格没有回波。
+
+另将原始回波栅格化为二值图 $O$，五帧内重复落入同一格只计一次。令 $[x]_+=\max(x,0)$，有
+\begin{align}
+ S&=0.25+0.75\,\mathrm{MaxPool}_{5\times5}(O),\quad a=2P_r-1,\quad b=2P_i-1,\\
+ C&=[a]_+[b]_+-[-a]_+[-b]_+,\qquad G_{\rm res}=1+0.25SC.\label{eq:gate}
+\end{align}
+两模态均支持前景时 $C>0$，均支持背景时 $C<0$，判断相反或任一方概率为 0.5 时 $C=0$。后者保留图像特征原有幅度。原始回波邻域内 $S=1$。邻域之外 $S=0.25$，同样的共识只能产生四分之一的修正。生成点可影响雷达特征及其占用预测，却不能自行向 $O$ 写入观测支持。由 $|C|\le1$ 可得 $G_{\rm res}\in[0.75,1.25]$。这一界限针对残差门，不适用于整个预热阶段。
+
+按已完成训练轮数 $e$ 取 $\lambda=\min(1,\max(0,(e-2)/3))$，实际门为 $G=(1-\lambda)P_r+\lambda G_{\rm res}$。前两轮沿用雷达占用乘法，随后三轮线性过渡。图像特征作 $I'=I\odot G$，雷达特征直接进入融合层。将二者沿通道拼接，经 $3\times3$ 卷积提取 256 通道特征。全局平均池化、逐点卷积及 Sigmoid 给出逐通道权重，重标定后的特征供单阶段锚框检测头使用。
+
+\paragraph{检测与目标函数。}
+每格为汽车、行人和骑行者各放置两个方向锚框，共六个锚框，初始朝向为 0 与 1.57 rad。分类分支预测类别，回归分支预测中心、尺寸与朝向残差，方向分支区分两个朝向区间。检测损失写为 $L_{\rm det}=L_{\rm cls}+2L_{\rm box}+0.2L_{\rm dir}$。雷达和图像占用分别使用 Focal 损失，两个概率场在同一标签上训练，Focal 损失采用 $\alpha=0.25$、$\gamma=2$。令 $L_q$ 为质量损失，主体训练目标为
+\begin{equation}
+ L_0=L_{\rm det}+L_{\rm occ}^{r}+0.25L_{\rm occ}^{i}
+      +0.1L_{\rm noise}+0.1L_{\rm set}+0.1L_q .
+\end{equation}
+推理先剔除得分低于 0.1 的预测，再作类别无关的非极大值抑制，阈值为 0.01，每帧至多输出 500 个三维框。\par Lite Compute 直接优化 $L_0$。
+
+\section{实验设计}
+\subsection{数据、指标与训练配置}
+采用 View-of-Delft（VoD）\cite{vod} 的五帧雷达、当前 RGB 和标定，使用分支的数据划分，训练 5139 帧，验证 1296 帧。检测网格为 $[0,51.2)\times[-25.6,25.6)\times[-3,2)$ m，水平步长 0.16 m。全标注区域和驾驶走廊均报告汽车、行人和骑行者的 3D AP 及其算术平均。按分支的 VoD 实现，三个类别的匹配 IoU 阈值为 0.50、0.25、0.25，AP 使用 11 个召回采样点。走廊在评测相机坐标中限制横向 $[-4,4]$ m、前向深度至 25 m。表中长横线表示待填。
+
+训练 25 轮，使用 Adam OneCycle，峰值学习率 $10^{-3}$、权重衰减 0.01，梯度范数上限 10。图像水平翻转与雷达空间增强按各自坐标处理，雷达随机旋转范围约 $\pm22.5^\circ$，缩放范围为 $[0.95,1.05]$。训练启用 AMP 和同步批归一化。默认脚本使用四卡、每卡一帧。完整方案依配置训练与验证。受控对照统一划分、数据增强、训练预算、种子与 checkpoint 选择规则，并记录预训练图像骨干、LiDAR 教师和掩膜缓存的使用情况。主表每行的两个区域取自同一 checkpoint，以全标注区域 mAP 为统一选择准则。不同消融配置沿用该准则。文献模型在同一协议下复现，避免将测试集或 R40 数值填入验证表。
+\subsection{主对照与因子消融}
+表~\ref{tab:main} 汇总整体检测精度，表~\ref{tab:abl} 使用同一评测口径检查独立改动。
+主对照覆盖雷达单模态、原始融合模型和保留本分支骨架的雷达占用门。后者与完整方案使用相同点预算、共享 Reader 和离线缓存，可用来估计门控替换的整体影响。
+\begin{table}[H]\centering\small
+\caption{VoD 验证集主对照。各列为 3D AP 或 mAP（\%）。}\label{tab:main}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\linewidth}{X*{8}{c}}\toprule
+ & \multicolumn{4}{c}{全标注区域} & \multicolumn{4}{c}{驾驶走廊} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+方法 & 汽车 & 行人 & 骑行 & mAP & 汽车 & 行人 & 骑行 & mAP \\ \midrule
+PointPillars（雷达）\cite{pillar,vod} & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell \\
+HGSFusion\cite{hgs} & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell \\
+同骨架＋雷达占用门 & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell \\
+Lite Compute & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}\end{table}
+在门控消融中，$S=1$ 保留两模态有符号公式，删除支持图的空间差异。$G=1$ 允许直接观察无空间门时的基线。移除在线扩散时保留原始点和实测副本。关闭画面刷新时保持 DDIM 时间表。比较传统显式拼接与分解投影时，使用同一组权重，以隔离实现差异。关闭 RHGM 副本时保留扩散所需的类别与分数图。
+\begin{table}[H]
+\centering\small
+\caption{固定其余配置的模块消融。AP 与 mAP 单位均为百分比。}\label{tab:abl}
+\begin{tabularx}{\linewidth}{Xccc}\toprule
+配置 & 全区汽车 AP & 全区 mAP & 走廊 mAP \\ \midrule
+完整配置 & \emptycell & \emptycell & \emptycell \\
+雷达占用乘法 $G=P_r$ & \emptycell & \emptycell & \emptycell \\
+直接融合 $G=1$ & \emptycell & \emptycell & \emptycell \\
+一致性门设定 $S=1$ & \emptycell & \emptycell & \emptycell \\
+移除 RHGM 实测前景副本 & \emptycell & \emptycell & \emptycell \\
+移除在线点集扩散 & \emptycell & \emptycell & \emptycell \\
+关闭状态图像刷新 & \emptycell & \emptycell & \emptycell \\
+共享编码器换为同输入宽度的独立编码器 & \emptycell & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}
+\end{table}
+
+\subsection{几何诊断与算力开销}
+在同一批有局部测量参考的验证样本上，记录生成至参考、参考至生成两个方向的平均最近距离。覆盖率定义为参考点中距任一生成点不超过 0.5 m 的比例，并同时记录约束后有效输出点数。用于诊断的激光雷达仅在检测完成后参与计算。除平均误差外，按真值框内的原始回波数量分组报告汽车 AP，可以检查不同回波密度下门控的作用。分组比较采用同一评测输出，其他组真值标为忽略。
+\begin{table}[H]
+\centering\small
+\caption{点集几何与每帧输出量。距离越低越好，覆盖率越高越好。}\label{tab:geo}
+\begin{tabularx}{\linewidth}{Xcccc}\toprule
+生成条件 & 正向（m） & 反向（m） & 覆盖（\%） & 点/帧 \\ \midrule
+扰动候选直接作为生成点 & \emptycell & \emptycell & \emptycell & \emptycell \\
+四步 DDIM & \emptycell & \emptycell & \emptycell & \emptycell \\
+八步 DDIM且关闭刷新 & \emptycell & \emptycell & \emptycell & \emptycell \\
+八步 DDIM与状态刷新 & \emptycell & \emptycell & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}
+\end{table}
+\begin{table}[H]
+\centering\small
+\caption{单帧推理效率，统一设备、精度与输入尺寸。}\label{tab:compute}
+\begin{tabularx}{\linewidth}{Xcccc}\toprule
+配置 & 延迟（ms） & 峰值显存（GiB） & 调用/帧 & 全区 mAP \\ \midrule
+无在线扩散 & \emptycell & \emptycell & \emptycell & \emptycell \\
+训练权重固定，推理四步 & \emptycell & \emptycell & \emptycell & \emptycell \\
+训练权重固定，常规推理八步 & \emptycell & \emptycell & \emptycell & \emptycell \\
+八步，以显式拼接与高度投影替代分解算子 & \emptycell & \emptycell & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}
+\end{table}
+
+效率统计以单帧推理、预热后设备同步计时为准，报告中位延迟，调用次数另按验证帧平均。测量范围包括图像编码、在线生成、融合和 NMS。离线分割缓存的生成成本单列记录。含缓存读取的总流程与预加载输入的前向计时采用相同样本。
+\begin{table}[H]
+\centering\small
+\caption{缓存准备与读取开销。}\label{tab:cache}
+\begin{tabularx}{\linewidth}{Xcc}\toprule
+输入产物 & 预处理（ms/帧） & 读取（ms/帧） \\ \midrule
+实例类别与分数图 & \emptycell & \emptycell \\
+RHGM 实测前景副本 & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{按框内原始回波数分组的汽车 3D AP（\%）与实例数，在全标注区域计算。}
+\label{tab:density}
+\begin{tabularx}{\linewidth}{Xcccc}\toprule
+配置 & 0 点 & 1--2 点 & 3--5 点 & 6 点及以上 \\ \midrule
+雷达占用乘法 & \emptycell & \emptycell & \emptycell & \emptycell \\
+一致性门控 & \emptycell & \emptycell & \emptycell & \emptycell \\
+有效汽车实例数 & \emptycell & \emptycell & \emptycell & \emptycell \\
+\bottomrule\end{tabularx}\end{table}
+
+\section{局限与结论}
+局部扩散依赖原始回波提供锚，因此没有有效回波的目标无法直接从生成路径获得几何支持。距离限制抑制过大的位移，同时缩小了可修正的测角误差范围。离线图像掩膜及 RHGM 前景缓存影响生成排序与点描述，分割偏差可在多个阶段累积。双模态共同误判时，残差门也会同向修正，两路占用头的监督无法保证其误差独立。评测需结合原始回波密度、遮挡和类别理解这些影响。
+本文构建了由局部三维点集扩散、共享点编码与实测支持一致性门控组成的雷达相机检测器，并给出分离点集质量、检测精度和实现开销的验证方案。
+
+\appendix\section{复现实验信息}
+\begin{description}
+\item[分支] \texttt{research/lite\_compute\_dsm\_improve}
+\item[提交] \texttt{f8ea91e}
+\item[配置文件] \texttt{hgsfusion\_vod\_consistency\_dsm.yaml}
+\end{description}
+实验记录同时保留数据划分、训练和推理 DDIM 步数、图像刷新开关、随机种子、混合精度设置、各轮 checkpoint 与评测脚本版本。
+
+
+\begin{thebibliography}{9}
+\bibitem{hgs} Z. Gu, J. Ma, Y. Huang, H. Wei, Z. Chen, H. Zhang, and W. Hong.
+HGSFusion: Radar-Camera Fusion with Hybrid Generation and Synchronization for 3D Object Detection.
+\emph{Proceedings of the AAAI Conference on Artificial Intelligence}, 39(3):3185--3193, 2025. \href{https://doi.org/10.1609/aaai.v39i3.32328}{DOI}.
+\bibitem{vod} A. Palffy, E. Pool, S. Baratam, J. F. P. Kooij, and D. M. Gavrila.
+Multi-Class Road User Detection With 3+1D Radar in the View-of-Delft Dataset.
+\emph{IEEE Robotics and Automation Letters}, 7(2):4961--4968, 2022. \href{https://doi.org/10.1109/LRA.2022.3147324}{DOI}.
+\bibitem{pillar} A. H. Lang, S. Vora, H. Caesar, L. Zhou, J. Yang, and O. Beijbom.
+PointPillars: Fast Encoders for Object Detection from Point Clouds. \emph{CVPR}, 2019.
+\bibitem{mask2former} B. Cheng, I. Misra, A. G. Schwing, A. Kirillov, and R. Girdhar.
+Masked-Attention Mask Transformer for Universal Image Segmentation. \emph{CVPR}, 2022.
+\bibitem{ddim} J. Song, C. Meng, and S. Ermon.
+Denoising Diffusion Implicit Models. \emph{ICLR}, 2021.
+\end{thebibliography}\end{document}
+

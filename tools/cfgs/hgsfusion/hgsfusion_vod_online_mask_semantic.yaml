@@ -125,6 +125,11 @@ MODEL:
         GAIN_INIT: 0.1
       SAMPLES_PER_ANCHOR: 4
       MAX_ANCHORS: 256
+      ANCHOR_SELECTION:
+        ENABLED: true
+        FG_QUOTA_RATIO: 0.75
+        MIN_MASK_SCORE: 0.3
+        BEV_DEDUP_CELL_M: 0.0
       STEPS_TRAIN: 4
       STEPS_EVAL: 8
       MAX_RESIDUAL_M: 3.0

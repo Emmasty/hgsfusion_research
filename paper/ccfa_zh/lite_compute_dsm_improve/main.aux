@@ -1,0 +1,52 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand*\HyPL@Entry[1]{}
+\citation{hgs}
+\citation{hgs}
+\citation{pillar}
+\HyPL@Entry{0<</S/D>>}
+\@writefile{toc}{\contentsline {section}{\numberline {1}引言}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}相关工作}{1}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{混合点生成与点柱表示。}{1}{paragraph*.1}\protected@file@percent }
+\citation{ddim}
+\citation{mask2former}
+\@writefile{toc}{\contentsline {paragraph}{条件生成与融合。}{2}{paragraph*.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}方法}{2}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}观测、坐标与检测路径}{2}{subsection.3.1}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Lite Compute 的检测路径示意。图像编码同时服务于视锥到体素投影（F2V）与条件扩散，蓝线标出扩散的视觉条件。图像和点云为结构示意。RHGM 前景副本来自实测点。生成点由在线去噪产生。共享读入层之后，雷达 BEV 一路预测占用，一路直接参与最终融合。}}{2}{figure.1}\protected@file@percent }
+\newlabel{fig:arch}{{1}{2}{Lite Compute 的检测路径示意。图像编码同时服务于视锥到体素投影（F2V）与条件扩散，蓝线标出扩散的视觉条件。图像和点云为结构示意。RHGM 前景副本来自实测点。生成点由在线去噪产生。共享读入层之后，雷达 BEV 一路预测占用，一路直接参与最终融合。}{figure.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}以雷达回波为锚的局部点集扩散}{2}{subsection.3.2}\protected@file@percent }
+\citation{ddim}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}局部几何教师与生成点可靠性}{3}{subsection.3.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}共享读入层、分源池化与计算分解}{4}{subsection.3.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}由原始观测限定的一致性门控}{4}{subsection.3.5}\protected@file@percent }
+\newlabel{eq:gate}{{7}{4}{由原始观测限定的一致性门控}{equation.7}{}}
+\citation{vod}
+\citation{pillar}
+\citation{vod}
+\citation{hgs}
+\@writefile{toc}{\contentsline {paragraph}{检测与目标函数。}{5}{paragraph*.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}实验设计}{5}{section.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}数据、指标与训练配置}{5}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}主对照与因子消融}{5}{subsection.4.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces VoD 验证集主对照。各列为 3D AP 或 mAP（\%）。}}{6}{table.1}\protected@file@percent }
+\newlabel{tab:main}{{1}{6}{VoD 验证集主对照。各列为 3D AP 或 mAP（\%）。}{table.1}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces 固定其余配置的模块消融。AP 与 mAP 单位均为百分比。}}{6}{table.2}\protected@file@percent }
+\newlabel{tab:abl}{{2}{6}{固定其余配置的模块消融。AP 与 mAP 单位均为百分比。}{table.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}几何诊断与算力开销}{6}{subsection.4.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces 点集几何与每帧输出量。距离越低越好，覆盖率越高越好。}}{6}{table.3}\protected@file@percent }
+\newlabel{tab:geo}{{3}{6}{点集几何与每帧输出量。距离越低越好，覆盖率越高越好。}{table.3}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces 单帧推理效率，统一设备、精度与输入尺寸。}}{7}{table.4}\protected@file@percent }
+\newlabel{tab:compute}{{4}{7}{单帧推理效率，统一设备、精度与输入尺寸。}{table.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces 缓存准备与读取开销。}}{7}{table.5}\protected@file@percent }
+\newlabel{tab:cache}{{5}{7}{缓存准备与读取开销。}{table.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces 按框内原始回波数分组的汽车 3D AP（\%）与实例数，在全标注区域计算。}}{7}{table.6}\protected@file@percent }
+\newlabel{tab:density}{{6}{7}{按框内原始回波数分组的汽车 3D AP（\%）与实例数，在全标注区域计算。}{table.6}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {5}局限与结论}{7}{section.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {A}复现实验信息}{7}{appendix.A}\protected@file@percent }
+\bibcite{hgs}{1}
+\bibcite{vod}{2}
+\bibcite{pillar}{3}
+\bibcite{mask2former}{4}
+\bibcite{ddim}{5}
+\gdef \@abspage@last{8}

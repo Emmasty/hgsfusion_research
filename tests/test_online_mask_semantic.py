@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from easydict import EasyDict
 from pcdet.config import cfg_from_yaml_file
-from test_online_lidar_geometry import load_module, synthetic_batch
+from test_online_lidar_geometry import OnlineRadarDiffusion, generator_config, load_module, synthetic_batch
 from test_online_semantic_point_encoding import ROOT, OSPE, Reader
 from test_source_aware_pillars import frame
 
@@ -225,6 +225,11 @@ class OnlineMaskSemanticTests(unittest.TestCase):
         self.assertTrue(cfg.DATA_CONFIG.ONLINE_DIFFUSION)
         self.assertEqual((cfg.MODEL.FusionVFE.OnlineDiffusion.STEPS_TRAIN,
                           cfg.MODEL.FusionVFE.OnlineDiffusion.STEPS_EVAL), (4, 8))
+        anchor_sel = cfg.MODEL.FusionVFE.OnlineDiffusion.ANCHOR_SELECTION
+        self.assertTrue(anchor_sel.ENABLED)
+        self.assertAlmostEqual(anchor_sel.FG_QUOTA_RATIO, 0.75)
+        self.assertAlmostEqual(anchor_sel.MIN_MASK_SCORE, 0.3)
+        self.assertAlmostEqual(anchor_sel.BEV_DEDUP_CELL_M, 0.0)
         reader_cfg = cfg.MODEL.FusionVFE.RadarBackbone.READER
         self.assertTrue(reader_cfg.SHARED_POINT_ENCODER)
         self.assertTrue(reader_cfg.ONLINE_MASK_SEMANTIC.ENABLED)
@@ -246,6 +251,151 @@ class OnlineMaskSemanticTests(unittest.TestCase):
         self.assertTrue(pillar.reader.shared_point_encoder)
         self.assertTrue(pillar.reader.online_mask_semantic.use_soft_score)
         self.assertTrue(pillar.reader.online_mask_semantic.dual_amax)
+
+
+class SoftQuotaAnchorSelectionTests(unittest.TestCase):
+    PC_RANGE = [0, -25.6, -3, 51.2, 25.6, 2]
+
+    def _make_diffusion(self, max_anchors=8, **anchor_kwargs):
+        cfg = generator_config(
+            INITIALIZATION='random',
+            TRAIN_CONDITION_ENCODER=True,
+            CANDIDATE_CONFIG=EasyDict(
+                SEED=42, SIGMA_RANGE_M=0.4, SIGMA_AZ_DEG=1.0, SIGMA_EL_DEG=0.5, PATCH_SIZE=9
+            ),
+            MAX_ANCHORS=max_anchors,
+            ANCHOR_SELECTION=EasyDict(anchor_kwargs),
+        )
+        cfg.pop('CHECKPOINT', None)
+        return OnlineRadarDiffusion(cfg, self.PC_RANGE)
+
+    def test_disabled_matches_legacy_selection_and_validates_config(self):
+        with self.assertRaisesRegex(ValueError, 'FG_QUOTA_RATIO'):
+            self._make_diffusion(ENABLED=True, FG_QUOTA_RATIO=1.2)
+        with self.assertRaisesRegex(ValueError, 'MIN_MASK_SCORE'):
+            self._make_diffusion(ENABLED=True, MIN_MASK_SCORE=-0.1)
+        with self.assertRaisesRegex(ValueError, 'BEV_DEDUP_CELL_M'):
+            self._make_diffusion(ENABLED=True, BEV_DEDUP_CELL_M=-0.5)
+
+        batch = synthetic_batch()
+        xyz = torch.linspace(5.0, 20.0, 20)[:, None].repeat(1, 3)
+        xyz[:, 1:] = 0.0
+        legacy = self._make_diffusion(max_anchors=8, ENABLED=False)
+
+        legacy.eval()
+        expected_eval = torch.linspace(0, 19, 8).long()
+        self.assertTrue(torch.equal(legacy._select_anchors(xyz, batch, 0, None), expected_eval))
+
+        legacy.train()
+        g1 = torch.Generator().manual_seed(123)
+        g2 = torch.Generator().manual_seed(123)
+        expected_train = torch.randperm(20, generator=g1)[:8]
+        self.assertTrue(torch.equal(legacy._select_anchors(xyz, batch, 0, g2), expected_train))
+
+    def test_soft_quota_cap_eval_score_order_and_train_random_pool(self):
+        # 10 anchors budget, 0.80 quota -> max 8 fg + 2 bg.
+        diff = self._make_diffusion(max_anchors=10, ENABLED=True, FG_QUOTA_RATIO=0.80, MIN_MASK_SCORE=0.30)
+        batch = synthetic_batch()
+        batch['diffusion_mask_class_map'].zero_()
+        batch['diffusion_mask_score_map'].zero_()
+
+        # Build 12 foreground points at distinct u pixels (v=24) and 10 background points (v=10).
+        # With synthetic_batch r2c & P2: x=8, z=0 -> depth=8; u = 32 - 3*y - 0.075, v = 24 - 3*z.
+        fg_u = torch.arange(10, 22)
+        fg_y = (32.0 - 0.075 - fg_u.float()) / 3.0
+        fg_xyz = torch.stack((torch.full((12,), 8.0), fg_y, torch.zeros(12)), dim=1)
+        scores_u8 = torch.tensor([90, 250, 110, 240, 120, 230, 130, 220, 140, 210, 150, 200], dtype=torch.float32)
+        for u, sc in zip(fg_u.tolist(), scores_u8.tolist()):
+            batch['diffusion_mask_class_map'][0, 24, u] = 1
+            batch['diffusion_mask_score_map'][0, 24, u] = sc
+
+        bg_u = torch.arange(10, 20)
+        bg_y = (32.0 - 0.075 - bg_u.float()) / 3.0
+        bg_xyz = torch.stack((torch.full((10,), 8.0), bg_y, torch.full((10,), 2.0)), dim=1)  # v = 18 (cls=0)
+        xyz = torch.cat((fg_xyz, bg_xyz), dim=0)
+
+        diff.eval()
+        sel_eval = diff._select_anchors(xyz, batch, 0, None)
+        self.assertEqual(len(sel_eval), 10)
+        self.assertEqual(len(torch.unique(sel_eval)), 10)
+        # Top-8 scores among indices 0..11 are [1, 3, 5, 7, 9, 11, 10, 8]; 2 linspace from bg 12..21 are [12, 21].
+        expected_fg = {1, 3, 5, 7, 8, 9, 10, 11}
+        expected_bg = {12, 21}
+        self.assertEqual(set(sel_eval.tolist()), expected_fg | expected_bg)
+        self.assertEqual(diff._frame_metrics['diffusion_anchor_fg_selected'], 8)
+        self.assertEqual(diff._frame_metrics['diffusion_anchor_bg_selected'], 2)
+
+        diff.train()
+        gen = torch.Generator().manual_seed(99)
+        sel_train = diff._select_anchors(xyz, batch, 0, gen)
+        self.assertEqual(len(sel_train), 10)
+        self.assertEqual(len(torch.unique(sel_train)), 10)
+        self.assertEqual(sum(i < 12 for i in sel_train.tolist()), 8)
+        self.assertEqual(sum(i >= 12 for i in sel_train.tolist()), 2)
+
+    def test_rollover_when_fg_under_quota_and_flip_x_alignment(self):
+        # 10 anchors budget, 0.75 quota -> max 7 fg; only 3 valid fg -> all 3 fg + 7 bg = 10.
+        diff = self._make_diffusion(max_anchors=10, ENABLED=True, FG_QUOTA_RATIO=0.75, MIN_MASK_SCORE=0.30)
+        batch = synthetic_batch()
+        batch['flip_x'] = torch.tensor([True])
+        batch['diffusion_mask_class_map'].zero_()
+        batch['diffusion_mask_score_map'].zero_()
+
+        # 3 valid fg (u=15,16,17), 1 low-score point (u=18, score 50/255 < 0.3), 12 bg points (v=18).
+        fg_u = torch.tensor([15, 16, 17, 18])
+        fg_y = (32.0 - 0.075 - fg_u.float()) / 3.0
+        head_xyz = torch.stack((torch.full((4,), 8.0), fg_y, torch.zeros(4)), dim=1)
+        for u in (15, 16, 17):
+            batch['diffusion_mask_class_map'][0, 24, u] = 2
+            batch['diffusion_mask_score_map'][0, 24, u] = 200.0
+        batch['diffusion_mask_class_map'][0, 24, 18] = 2
+        batch['diffusion_mask_score_map'][0, 24, 18] = 50.0  # below 0.30 threshold -> treated as non-mask
+
+        bg_u = torch.arange(10, 22)
+        bg_y = (32.0 - 0.075 - bg_u.float()) / 3.0
+        bg_xyz = torch.stack((torch.full((12,), 8.0), bg_y, torch.full((12,), 2.0)), dim=1)
+        # Note: _one_frame passes unaugmented xyz_all (already multiplied by inv_aug) into _select_anchors.
+        xyz_all = torch.cat((head_xyz, bg_xyz), dim=0)
+
+        for training in (False, True):
+            diff.train(training)
+            gen = torch.Generator().manual_seed(7) if training else None
+            sel = diff._select_anchors(xyz_all, batch, 0, gen)
+            self.assertEqual(len(sel), 10)
+            self.assertTrue({0, 1, 2}.issubset(set(sel.tolist())))
+            self.assertEqual(diff._frame_metrics['diffusion_anchor_fg_selected'], 3)
+            self.assertEqual(diff._frame_metrics['diffusion_anchor_bg_selected'], 7)
+
+    def test_bev_dedup_and_fallback_fill_to_budget(self):
+        # 6 anchors budget, BEV dedup 0.5m: 6 fg points all inside one 0.5m cell + 2 bg points ->
+        # dedup picks best 1 fg, takes all 2 bg, and fills remaining 3 from dedup-dropped fg to keep budget=6.
+        diff = self._make_diffusion(
+            max_anchors=6, ENABLED=True, FG_QUOTA_RATIO=0.75, MIN_MASK_SCORE=0.30, BEV_DEDUP_CELL_M=0.5
+        )
+        batch = synthetic_batch()
+        batch['diffusion_mask_class_map'].zero_()
+        batch['diffusion_mask_score_map'].zero_()
+        batch['diffusion_mask_class_map'][0, 24, 31:34] = 1
+        batch['diffusion_mask_score_map'][0, 24, 32] = 240.0
+        batch['diffusion_mask_score_map'][0, 24, 31] = 180.0
+        batch['diffusion_mask_score_map'][0, 24, 33] = 180.0
+
+        fg_cluster = torch.tensor([
+            [8.02, 0.00, 0.0],
+            [8.05, 0.02, 0.0],
+            [8.08, -0.02, 0.0],
+            [8.10, 0.01, 0.0],
+            [8.12, -0.01, 0.0],
+            [8.15, 0.00, 0.0],
+        ])
+        bg_pts = torch.tensor([[12.0, 0.0, 2.0], [14.0, 0.0, 2.0]])
+        xyz = torch.cat((fg_cluster, bg_pts), dim=0)
+
+        diff.eval()
+        sel = diff._select_anchors(xyz, batch, 0, None)
+        self.assertEqual(len(sel), 6)
+        self.assertEqual(len(torch.unique(sel)), 6)
+        self.assertTrue({6, 7}.issubset(set(sel.tolist())))
 
 
 if __name__ == '__main__':
