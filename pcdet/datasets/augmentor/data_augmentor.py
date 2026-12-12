@@ -118,9 +118,20 @@ class DataAugmentor(object):
             return partial(self.random_image_flip_fusion, config=config)
         assert data_dict['flip_x'] is not None
         if data_dict['flip_x']:
-            return self.random_image_flip(data_dict, config, prob=1)
-        else:
-            return data_dict
+            # random_world_flip already transformed radar, 3D boxes and yaw.
+            # Keep camera calibration and the unaugmented teacher maps intact.
+            if list(config['ALONG_AXIS_LIST']) != ['horizontal']:
+                raise ValueError('Fusion flip requires one horizontal image flip')
+            width = data_dict['images'].shape[1]
+            for key in ('images', 'foreground', 'depth_maps'):
+                if key in data_dict:
+                    data_dict[key] = np.fliplr(data_dict[key]).copy()
+            if 'gt_boxes2d' in data_dict:
+                boxes = data_dict['gt_boxes2d'].copy()
+                # Continuous box edges, unlike pixel centers, span [0, width].
+                boxes[:, [0, 2]] = width - boxes[:, [2, 0]]
+                data_dict['gt_boxes2d'] = boxes
+        return data_dict
 
     def random_image_flip(self, data_dict=None, config=None, prob=0.5):
         if data_dict is None:
