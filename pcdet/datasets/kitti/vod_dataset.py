@@ -641,7 +641,7 @@ class VODDataset(DatasetTemplate):
                 data_dict['diffusion_surface_points'] = surface
             else:
                 data_dict['diffusion_depth_map'] = self.get_diffusion_depth_map(sample_idx, img_shape)
-        if self.online_diffusion:
+        if self.online_diffusion and self.dataset_cfg.get('USE_OFFLINE_MASKS', True):
             score, classes = self.get_diffusion_mask_maps(sample_idx, img_shape)
             data_dict['diffusion_mask_score_map'] = score
             data_dict['diffusion_mask_class_map'] = classes

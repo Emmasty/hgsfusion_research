@@ -208,6 +208,11 @@ class OnlineRadarDiffusion(nn.Module):
             raise ValueError('Local point-set mode replaces ray, reference-depth and S1/surface teachers; disable them')
         if self.use_point_set and not 2 <= self.samples_per_anchor <= 6:
             raise ValueError('Local point-set mode requires 2..6 SAMPLES_PER_ANCHOR')
+        self.use_offline_masks = config.get('USE_OFFLINE_MASKS', True)
+        if not self.use_offline_masks and (
+                not self.use_point_set or self.proposal_factor != 1 or self.fg_anchor_priority):
+            raise ValueError('Mask-free generation requires local XYZ, one proposal per slot '
+                             'and no offline mask anchor ranking')
         if (min(self.samples_per_anchor, self.max_anchors, self.proposal_factor) < 1 or
                 min(self.max_residual_m, self.range_tolerance, self.max_depth_spread) <= 0 or
                 self.pixel_radius < 0 or min(self.steps_train, self.steps_eval) < 2 or
@@ -458,6 +463,18 @@ class OnlineRadarDiffusion(nn.Module):
                 x = clean
         return x * SCALE_M
 
+    def _mask_at_uv(self, batch, batch_index, uv):
+        if not self.use_offline_masks:
+            # Generated points have no measured OSPE label. Keep their slots
+            # empty and retain image attention, photometric and geometry cues.
+            return uv.new_zeros(len(uv)), uv.new_zeros(len(uv), dtype=torch.long)
+        scores = batch['diffusion_mask_score_map'][batch_index]
+        classes = batch['diffusion_mask_class_map'][batch_index]
+        px = uv.round().long()
+        x = px[:, 0].clamp(0, scores.shape[1] - 1)
+        y = px[:, 1].clamp(0, scores.shape[0] - 1)
+        return scores[y, x].float() / 255, classes[y, x].long()
+
     def _point_set_frame(self, batch, batch_index, anchors, source, source_index, prior,
                          prior_depth, condition, image_context, generator, noise_rng):
         """XYZ branch at the existing densifier interface; the backend is shared."""
@@ -496,13 +513,7 @@ class OnlineRadarDiffusion(nn.Module):
         image_uv = uv.clone()
         if 'flip_x' in batch and bool(batch['flip_x'][batch_index]):
             image_uv[:, 0] = frame_width - 1 - image_uv[:, 0]
-        scores = batch['diffusion_mask_score_map'][batch_index]
-        classes = batch['diffusion_mask_class_map'][batch_index]
-        px = uv.round().long()
-        px[:, 0] = px[:, 0].clamp(0, scores.shape[1] - 1)
-        px[:, 1] = px[:, 1].clamp(0, scores.shape[0] - 1)
-        mask_score = scores[px[:, 1], px[:, 0]].float() / 255
-        mask_class = classes[px[:, 1], px[:, 0]].long()
+        mask_score, mask_class = self._mask_at_uv(batch, batch_index, uv)
         patches = self.image_patches(batch['images'][batch_index], image_uv,
                                      self.candidate_cfg['patch_size'], width, height)
         saturated = ((patches >= 250).all(1) | (patches <= 5).all(1))
@@ -790,13 +801,7 @@ class OnlineRadarDiffusion(nn.Module):
             return None, None, (0, 0, 0), None, None
         prior, uv, prior_depth, repeat = prior[in_image], uv[in_image], prior_depth[in_image], repeat[in_image]
         source_xyz = source_xyz[in_image]
-        mask_score_map = batch_dict['diffusion_mask_score_map'][batch_index]
-        mask_class_map = batch_dict['diffusion_mask_class_map'][batch_index]
-        px = uv.round().long()
-        px[:, 0] = px[:, 0].clamp(0, mask_score_map.shape[1] - 1)
-        px[:, 1] = px[:, 1].clamp(0, mask_score_map.shape[0] - 1)
-        mask_score = mask_score_map[px[:, 1], px[:, 0]].float() / 255
-        mask_class = mask_class_map[px[:, 1], px[:, 0]].long()
+        mask_score, mask_class = self._mask_at_uv(batch_dict, batch_index, uv)
         # The dataset flips the image in tandem with the x-axis world flip.
         image_uv = uv.clone()
         if flipped:
