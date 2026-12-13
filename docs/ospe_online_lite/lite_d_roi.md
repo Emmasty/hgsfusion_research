@@ -23,7 +23,7 @@
 
 ## 最小对照
 
-E0 直接将在线语义写入 31 维输入，编码后某些实测特征可能降低。对照沿用 D 的逐通道最大值思路。使用 README 中 E0 的同一条训练命令，将 extra_tag 改成 online_rawmax_01，末尾追加下列参数。
+E0 直接将在线语义写入 31 维输入，编码后某些实测特征可能降低。对照沿用 D 的逐通道最大值思路。使用 README 中无 Mask 对照配置 hgsfusion_vod_ospe_online_lite_no_mask.yaml 的训练命令，将 extra_tag 改成 online_rawmax_01，末尾追加下列参数。
 
 ```bash
 --set MODEL.FusionVFE.RadarBackbone.READER.OSPE.PRESERVE_RAW_MAX True

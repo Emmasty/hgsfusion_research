@@ -1,4 +1,4 @@
-"""E0 contract: online measured semantics, geometry-only generated slots."""
+"""Online measured semantics with and without Swin-L guidance for generated points."""
 import unittest
 
 import torch
@@ -9,12 +9,18 @@ from test_local_point_set_diffusion import batch_with_cloud, build
 
 
 class OnlineLiteTests(unittest.TestCase):
-    def test_e0_config(self):
+    def test_mask_default_and_no_mask_control(self):
+        for use_mask in (True, False):
+            with self.subTest(use_mask=use_mask):
+                self.check_config(use_mask)
+
+    def check_config(self, use_mask):
         cfg = EasyDict()
-        cfg_from_yaml_file('tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml', cfg)
+        suffix = '' if use_mask else '_no_mask'
+        cfg_from_yaml_file(f'tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite{suffix}.yaml', cfg)
         self.assertFalse(cfg.DATA_CONFIG.ONLINE_FOREGROUND_FROM_RHGM)
-        self.assertFalse(cfg.DATA_CONFIG.USE_OFFLINE_MASKS)
-        self.assertNotIn('ONLINE_MASK_DIR', cfg.DATA_CONFIG)
+        self.assertIs(cfg.DATA_CONFIG.USE_OFFLINE_MASKS, use_mask)
+        self.assertEqual(bool(cfg.DATA_CONFIG.get('ONLINE_MASK_DIR')), use_mask)
         fusion = cfg.MODEL.FusionVFE
         self.assertTrue(fusion.ImageVFE.F2V.IMAGE_FLIP_AWARE)
         reader = fusion.RadarBackbone.READER
@@ -25,9 +31,29 @@ class OnlineLiteTests(unittest.TestCase):
         self.assertTrue(fusion.RadarOccupancy.RSC_GATE.ENABLED)
         self.assertNotIn('CONSISTENCY_DSM', fusion.RadarOccupancy)
         diff = fusion.OnlineDiffusion
-        self.assertFalse(diff.USE_OFFLINE_MASKS)
+        self.assertIs(diff.USE_OFFLINE_MASKS, use_mask)
+        self.assertFalse(diff.get('ANCHOR_SELECTION', {}).get('ENABLED', False))
+        self.assertEqual(diff.RAY_IMAGE_WEIGHT, .25 if use_mask else 0.)
         self.assertEqual((diff.MAX_ANCHORS, diff.SAMPLES_PER_ANCHOR, diff.RAY_PROPOSAL_FACTOR),
-                         (256, 4, 1))
+                         (256, 4, 2 if use_mask else 1))
+
+    def test_mask_semantics_reach_generated_reader_slots(self):
+        from test_online_semantic_point_encoding import reader
+        torch.manual_seed(666)
+        model = build(USE_OFFLINE_MASKS=True, RAY_PROPOSAL_FACTOR=2, RAY_IMAGE_WEIGHT=.25)
+        batch = batch_with_cloud()
+        batch.pop('diffusion_lidar_points')
+        batch['diffusion_mask_class_map'].fill_(3)
+        original = batch['points'].clone()
+        model.eval()(batch)
+        torch.testing.assert_close(original, batch['points'][:len(original)])
+        meta = batch['diffusion_groups'][0]
+        generated = reader()._frame_features(batch['points'][:, 1:], meta)[3]
+        self.assertGreater(len(generated), 0)
+        expected = torch.full_like(generated[:, 27], 180 / 255)
+        torch.testing.assert_close(generated[:, 27], expected)
+        torch.testing.assert_close(generated[:, 21], expected)
+        torch.testing.assert_close(generated[:, 19:27].sum(1), expected)
 
     def test_no_mask_train_and_eval(self):
         torch.manual_seed(666)

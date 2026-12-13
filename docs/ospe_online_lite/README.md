@@ -1,6 +1,13 @@
 # OSPE-Online-Lite 设计与验证记录
 
-建议先训练 E0。当前已验证训练反向与推理路径。E0 和修复后的 Lite 对照均没有完成新训练，历史 AP 不属于这两个配置。
+当前优先训练 **E0-Mask**。默认配置 hgsfusion_vod_ospe_online_lite.yaml 在训练和推理时均读取 training/mask2former_swinL_t03 的 Swin-L 分割缓存。实测点仍由在线 OSPE 编码，不加载 RHGM 点副本。下文 E0 指原始无 Mask 对照，已保存在 hgsfusion_vod_ospe_online_lite_no_mask.yaml。两者尚无完整训练 AP。
+
+## E0-Mask 生成路径
+
+- 全局选择最多 256 个源，不强制分配前景配额。每源 8 条候选射线按 diffusion_online/geometry.py 的 select_image_supported_rays 保留 4 条。第一条保留雷达先验，其余按先验顺序、Mask 分数、源类别一致性及图像亮度质量排序，图像权重为 0.25。视野过滤前最多 1024 条进入后续流程。
+- online_radar_diffusion.py 中 _radar_condition 清零两个外观槽。Mask 通过候选排序和生成点最终投影发挥作用。最终按原图坐标重新读取类别和置信度，Reader 对生成点使用 8 维 one-hot 乘置信度并保留分数。无 Mask 命中的有效点仍能保留。实测点不使用离线掩码语义，PRESERVE_RAW_MAX 默认关闭。
+- 本地按 ImageSets 验证训练 5139 帧和验证 1296 帧的文件均存在。随机初始化检测器、预训练图像主干在验证帧 00168 上从 2048 条射线保留 1024 条。同一批候选将图像权重置零时，11 个源的选择发生变化。最终生成 1009 点，230 点有正 Mask 分数。GPU 单批 AMP 反向通过。这些结果仅验证路径，不能推断 AP 或表面覆盖率。
+- 后续若要隔离排序作用，在 E0-Mask 上仅覆盖 MODEL.FusionVFE.OnlineDiffusion.RAY_IMAGE_WEIGHT 为 0.0，保留 8 条候选和最终 Mask 编码。直接对比无 Mask E0 还会改变候选采样与随机数流。
 
 ## 证据与可复核范围
 
@@ -39,7 +46,7 @@ Lite→split19 的 EAA 三类差为 +0.71、+1.99、−1.56，ROI 为 −6.39、
 
 RHGM 将同一观测的语义视图加入 max，另增 real_count，改变 log1p(count) 和 Pillar Gate。完全相同的重复向量不改变 max，语义与标识变化才会改变获胜通道。Soft Mask 可在 Reader 内创建第二视图并以软权重累加计数。OSPE 原位填槽，未增加观测。关闭 RHGM 的运行同时移除这些作用，未隔离 count 和语义。共享编码器使用逐点 LayerNorm，实测和生成分开池化，只通过共享梯度相互影响。分开编码可以适配不同输入分布，11 月 25 日与 26 日还改变了语义表示和分类权重，不足以证明解绑单独提高 ROI。
 
-## E0 结构和参数
+## E0 与 E0-Mask 共享的结构和参数
 
 ```text
 RGB → FFN ┬→ 四层特征 → F2V → Image BEV ──────────┐
@@ -66,30 +73,30 @@ RGB → FFN ┬→ 四层特征 → F2V → Image BEV ────────�
 | 融合卷积及 SE | 256→256，通道调制 |590,592 + 65,792|和空间调制作用不同|
 | AnchorHeadSingle | 256 → 分类 18、框 42、方向 12 |18,504|保留既有评价接口|
 
-总参数 64,691,784，可训练 22,189,544，Reader 含 OSPE 15,013。Lite 为 64,683,108/22,180,868，split 为 64,692,840/22,190,600。共享只减少 1,056 个参数，不降低逐点 Linear MAC。E0 相比 Lite 增加 8,676 个参数。轻量化主要体现在无需预计算语义和减少候选排序。图像主干和体素投影仍然昂贵。
+总参数 64,691,784，可训练 22,189,544，Reader 含 OSPE 15,013。Lite 为 64,683,108/22,180,868，split 为 64,692,840/22,190,600。共享只减少 1,056 个参数，不降低逐点 Linear MAC。E0 相比 Lite 增加 8,676 个参数。只有无 Mask E0 省去分割预计算和候选排序。图像主干和体素投影仍然昂贵。
 
 ## 文件与验证
 
 - pcdet/datasets/augmentor/data_augmentor.py 的 random_image_flip_fusion 只同步镜像 RGB、二维框和相关图，不再二次改变 3D GT。此分支内使用该联合增强的旧配置也会生效。原始分支不变。F2V 先逆 bda，两份新配置都显式打开 IMAGE_FLIP_AWARE，使反射与 OSPE/扩散的 W−1−u 一致。旧 YAML 不自动打开。原始 8 个训练样本复检，含翻转时 GT 中心误差按 0.01 m 显示为 0，雷达最大残差低于 1.5e−5 m。增强变更改变随机数消费顺序，应以新对照训练比较。
 - tools/cfgs/hgsfusion/hgsfusion_vod_lite_aligned.yaml 复制 f8ea91e 的完整 Lite 配置并对齐图像翻转和本地预训练路径。仅作历史结构控制，仍需离线缓存。
-- tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml 设置 DATA_CONFIG 与 OnlineDiffusion 的 USE_OFFLINE_MASKS=false，ONLINE_FOREGROUND_FROM_RHGM=false，RAY_PROPOSAL_FACTOR=1，关闭掩码排序。不增加最终扩散预算。相比 8 选 4，直接采样 4 会改变随机数流与先验分布。生成点 8 维语义和 mask_score 置零，图像注意力与光度质量保留。质量头输入分布随之改变，旧权重需要再训练。
-- pcdet/datasets/kitti/vod_dataset.py 的 __getitem__ 644 行跳过离线掩码读取。online_radar_diffusion.py 构造器 211 行拒绝不兼容的掩码排序，_mask_at_uv 466 行统一处理 prior 与 final，调用点 516、804。默认旧配置使用原缓存。输入点 17 列，打包后 18 列，输出列数不变。
+- tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite_no_mask.yaml 设置 DATA_CONFIG 与 OnlineDiffusion 的 USE_OFFLINE_MASKS=false，ONLINE_FOREGROUND_FROM_RHGM=false，RAY_PROPOSAL_FACTOR=1，关闭掩码排序。不增加最终扩散预算。相比 8 选 4，直接采样 4 会改变随机数流与先验分布。生成点 8 维语义和 mask_score 置零，图像注意力与光度质量保留。质量头输入分布随之改变，旧权重需要再训练。
+- pcdet/datasets/kitti/vod_dataset.py 的 __getitem__ 仅在无 Mask 对照中跳过离线掩码读取。online_radar_diffusion.py 构造器 211 行拒绝不兼容的掩码排序，_mask_at_uv 466 行统一处理 prior 与 final，调用点 516、804。默认旧配置使用原缓存。输入点 17 列，打包后 18 列，输出列数不变。
 - 未重复实现 OSPE。vfe/pillarnet.py:27、pillarnet_modules/online_semantic_point_encoding.py:60–213、source_aware_pillar_encoder.py:337–500 复用既有实现。实测槽 19:27、27、28、29:31 分别表示概率、前景标志、可见性、来源。语义头 CE 权重 0.1，类别 0.1/1/2/2，图像输入 detach。质量 BCE 权重 0.1，sigma=0.5 m，噪声/集合各 0.1。质量头不预测前景。不要直接删除。consistency_dsm.py 是 RadarSupportedConsensusGate 的别名，原 Lite 和 RSC 共享相同共识运算，兼容键名 consistency_dsm。5×5 原始观测支持只看 raw 标志。保留一个 RSC，不另加 DSM。未加入额外 Query、邻域搜索、注意力或蒸馏。
 - tests/test_ospe_fusion_flip.py 和 tests/test_ospe_online_lite.py 覆盖翻转、投影、配置、无缓存训练推理及非法组合。GPU 单批 AMP 反向通过，E0 禁止 get_virtual_point 和 get_diffusion_mask_maps，分类、共享编码、质量头、去噪器均有有限非零梯度。没有执行优化器更新。
 
 ## 运行与回退
 
-从仓库根目录、hgsfusion 环境运行。两份配置应使用同一资源设置与新标签，避免训练器自动续载旧目录。下方命令按两卡总微批 2、累积 2 设计。若要精确复现 Lite 四卡设置，两者同时改为四卡、总微批 4、累积 1。对齐后基线与 E0 都从预训练图像主干开始，固定 25 轮，验证 15–25，单独报告同轮及两种最佳轮，不能把修复收益归给 OSPE。
+从仓库根目录、hgsfusion 环境运行。各配置应使用同一资源设置与新标签，避免训练器自动续载旧目录。下方命令按两卡总微批 2、累积 2 设计。若要精确复现 Lite 四卡设置，两者同时改为四卡、总微批 4、累积 1。对齐后基线、E0-Mask 和 E0 都从预训练图像主干开始，固定 25 轮，验证 15–25，单独报告同轮及两种最佳轮，不能把修复收益归给 OSPE。
 
 ```bash
 export PYTHONPATH=.
 torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_lite_aligned.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --sync_bn --epochs 25 --extra_tag aligned_control_01
-torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --sync_bn --epochs 25 --extra_tag online_e0_01
+torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --sync_bn --epochs 25 --extra_tag online_e0_mask_01
 ```
 
 Lite e21 已严格加载到对齐控制。E0 可通过 --pretrained_model 部分加载 Lite（缺 OSPE）、split19（缺 shared_encoder，多出 real/generated_encoder）做快速热启动，禁止把不同架构当作 --ckpt 续训。共享 direct 的 e25 拥有相同编码器键，语义维度含义不同。复用前应核对加载日志和训练设置。保守起见重新训练语义、共享 Reader、质量头与下游适配，不移植优化器状态。直接速度复评只覆盖 MODEL.FusionVFE.OnlineDiffusion.STEPS_EVAL，保留同一权重、后处理与随机种子。
 
-1. E0 采用上面配置。主比较固定推理 8 步，独立测 4 步。每轮同时记录两种 mAP、各类 AP11/AP40、ROI 遮挡 1 的 Car 命中与 FP、无源率、生成数量、表面新增覆盖、延迟和峰值显存。接受条件为同一轮 EAA≥60.2570、ROI 接近或超过 82.3232、ROI Car 对照 87.1472。若不达标先检查语义槽与质量分分布，保留已验证权重。
+1. 优先运行上面的 E0-Mask。无 Mask 对照留待后续，将文件名改为 hgsfusion_vod_ospe_online_lite_no_mask.yaml，并使用新标签 online_e0_no_mask_01。主比较固定推理 8 步，独立测 4 步。每轮同时记录两种 mAP、各类 AP11/AP40、ROI 遮挡 1 的 Car 命中与 FP、无源率、生成数量、表面新增覆盖、延迟和峰值显存。接受条件为同一轮 EAA≥60.2570、ROI 接近或超过 82.3232、ROI Car 对照 87.1472。若不达标先检查语义槽与质量分分布，保留已验证权重。
 2. E1 仅当 E0 不达标且源不足时尝试。将实测点 OSPE 计算提前到 FFN 之后，缓存按原始点索引对齐的概率，Reader 复用一次结果。以 1−P(BG) 分配 128 个网格去重槽，剩余 128 个从全局未选源补齐，前景不足回填。先冻结 E0 推理，不增加 Q。若前景源增多但无源车、ROI 或远区恶化，退回 E0。当前尚未启用此策略。
 3. E2 仅当 E1 有效且监督仍偏背景时训练。用增强后源与同坐标 GT 判断前景，集合项组权重乘 1+I_fg 并重归一，噪声、质量标签和推理路径不变。与 E1 对照同初始化、同训练预算。若覆盖改善但 AP 下降则退回 E1。增量覆盖损失留待后验判断。
 

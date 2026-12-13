@@ -1,4 +1,4 @@
-# E0. All semantic inputs come from the current RGB and measured radar.
+# E0-Mask. Swin-L maps guide diffusion, OSPE conditions measured radar.
 # Keep the 31-column layout and a single RSC (Lite consensus) spatial gate.
 CLASS_NAMES:
 - Car
@@ -22,7 +22,8 @@ DATA_CONFIG:
   ONLINE_DIFFUSION: true
   ONLINE_FOREGROUND_FROM_RHGM: false
   LIDAR_SURFACE_SUPERVISION: false
-  USE_OFFLINE_MASKS: false
+  USE_OFFLINE_MASKS: true
+  ONLINE_MASK_DIR: ./data/vod_radar_5frames/training/mask2former_swinL_t03
   PILOT_TRAIN_FRAMES: 0
   PILOT_VAL_FRAMES: 0
   POINT_FEATURE_ENCODING:
@@ -123,7 +124,9 @@ MODEL:
         GAIN_INIT: 0.1
       SAMPLES_PER_ANCHOR: 4
       MAX_ANCHORS: 256
-      USE_OFFLINE_MASKS: false
+      USE_OFFLINE_MASKS: true
+      ANCHOR_SELECTION:
+        ENABLED: false
       STEPS_TRAIN: 4
       STEPS_EVAL: 8
       MAX_RESIDUAL_M: 3.0
@@ -164,8 +167,8 @@ MODEL:
       LIDAR_MAX_DEPTH_SPREAD_M: 2.0
       RAY_CONSTRAINTS: false
       RADAR_RANGE_TOLERANCE_M: 2.0
-      RAY_PROPOSAL_FACTOR: 1
-      RAY_IMAGE_WEIGHT: 0.0
+      RAY_PROPOSAL_FACTOR: 2
+      RAY_IMAGE_WEIGHT: 0.25
       VIRTUAL_ATTRIBUTE_MODE: source_context
       DOPPLER_MAX_ANGLE_DEG: 10.0
       DOPPLER_PRIOR_CONFIDENCE: 0.25
