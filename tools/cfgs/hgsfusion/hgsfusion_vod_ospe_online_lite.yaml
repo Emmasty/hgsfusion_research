@@ -257,6 +257,7 @@ MODEL:
           HIDDEN_CHANNELS: 32
           EMBEDDING_MODE: direct
           FOREGROUND_ONLY: true
+          PRESERVE_RAW_MAX: false  # E0 control. Enable for the raw-feature ablation.
           SWEEP_MODE: all  # current or all; GT supervision is always current-sweep only.
           DETACH_IMAGE_FEATURES: true
           CURRENT_TIME_EPS: 0.000001

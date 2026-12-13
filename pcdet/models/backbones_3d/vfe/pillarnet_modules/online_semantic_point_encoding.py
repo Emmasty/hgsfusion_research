@@ -17,6 +17,9 @@ class OnlineSemanticPointEncoding(nn.Module):
         self.mode = config.get('EMBEDDING_MODE', 'direct')
         self.sweep_mode = config.get('SWEEP_MODE', 'current')
         self.foreground_only = config.get('FOREGROUND_ONLY', False)
+        self.preserve_raw_max = config.get('PRESERVE_RAW_MAX', False)
+        if not isinstance(self.preserve_raw_max, bool):
+            raise ValueError('OSPE PRESERVE_RAW_MAX must be boolean')
         self.detach_image_features = config.get('DETACH_IMAGE_FEATURES', True)
         self.time_epsilon = float(config.get('CURRENT_TIME_EPS', 1e-6))
         self.ignore_margin = float(config.get('IGNORE_MARGIN_M', .2))

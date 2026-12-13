@@ -52,3 +52,48 @@ class OnlineLiteTests(unittest.TestCase):
     def test_fail_on_offline_ranking(self):
         with self.assertRaisesRegex(ValueError, 'Mask-free'):
             build(USE_OFFLINE_MASKS=False, RAY_PROPOSAL_FACTOR=2)
+
+    def test_raw_max_preserves_measured_features_and_count(self):
+        from test_online_semantic_point_encoding import OSPE, config, data, reader
+        torch.manual_seed(211)
+        batch = data()
+        points = batch['points'][:, 1:]
+        module = reader(OSPE(config(FOREGROUND_ONLY=True, SWEEP_MODE='all'))).train()
+        conditioned, indices = module.encode_pillars([points], [None], batch)
+        base = reader()
+        base.shared_encoder.load_state_dict(module.shared_encoder.state_dict())
+        raw, _ = base.encode_pillars([points], [None])
+        module.ospe.preserve_raw_max = True
+        fused, actual_indices = module.encode_pillars([points], [None], batch)
+        torch.testing.assert_close(actual_indices, indices)
+        torch.testing.assert_close(fused, torch.maximum(raw, conditioned))
+        self.assertTrue((fused > conditioned).any())
+        self.assertEqual(module.metrics['pillar_real_points'], len(points))
+        self.assertEqual(module.metrics['pillar_foreground_points'], 0)
+        fused.square().sum().backward()
+        self.assertGreater(module.ospe.classifier[-1].weight.grad.abs().sum().item(), 0)
+        with self.assertRaisesRegex(ValueError, 'PRESERVE_RAW_MAX'):
+            OSPE(config(PRESERVE_RAW_MAX='False'))
+
+    def test_validation_keeps_both_areas_and_legacy_roi_keys(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pcdet.datasets.kitti.vod_dataset import VODDataset, vod_utils
+
+        def evaluate(gt, dt, classes, pr_detail_dict, custom_method):
+            area, value = ('roi', .8) if custom_method == 3 else ('entire_area', .6)
+            precision = np.zeros((3, 1, 2, 41))
+            precision[:, 0, 1, :] = value
+            precision[0, 0, 1, -1] = 0
+            pr_detail_dict['3d'] = precision
+            return {area: {f'{name}_3d_all': value * 100 for name in ('Car', 'Pedestrian', 'Cyclist')}}
+
+        dataset = SimpleNamespace(kitti_infos=[{'annos': {}}])
+        with patch.object(vod_utils, 'get_official_eval_result', side_effect=evaluate):
+            _, metrics = VODDataset.evaluation(dataset, [{}], [])
+        self.assertEqual(metrics['Car_3d_all'], metrics['ROI/Car_AP11'])
+        self.assertEqual(metrics['EAA/mAP11'], 60.)
+        self.assertEqual(metrics['ROI/mAP11'], 80.)
+        self.assertAlmostEqual(metrics['ROI/Car_AP40'], 78.)
+        self.assertEqual(metrics['ROI/Car_nonzero_bins'], 40)

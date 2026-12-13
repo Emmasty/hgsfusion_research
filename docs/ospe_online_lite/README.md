@@ -83,8 +83,8 @@ RGB → FFN ┬→ 四层特征 → F2V → Image BEV ────────�
 
 ```bash
 export PYTHONPATH=.
-torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_lite_aligned.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --epochs 25 --extra_tag aligned_control_01
-torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --epochs 25 --extra_tag online_e0_01
+torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_lite_aligned.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --sync_bn --epochs 25 --extra_tag aligned_control_01
+torchrun --standalone --nproc_per_node=2 tools/train.py --launcher pytorch --cfg_file tools/cfgs/hgsfusion/hgsfusion_vod_ospe_online_lite.yaml --batch_size 2 --accumulation_steps 2 --fix_random_seed --sync_bn --epochs 25 --extra_tag online_e0_01
 ```
 
 Lite e21 已严格加载到对齐控制。E0 可通过 --pretrained_model 部分加载 Lite（缺 OSPE）、split19（缺 shared_encoder，多出 real/generated_encoder）做快速热启动，禁止把不同架构当作 --ckpt 续训。共享 direct 的 e25 拥有相同编码器键，语义维度含义不同。复用前应核对加载日志和训练设置。保守起见重新训练语义、共享 Reader、质量头与下游适配，不移植优化器状态。直接速度复评只覆盖 MODEL.FusionVFE.OnlineDiffusion.STEPS_EVAL，保留同一权重、后处理与随机种子。
@@ -105,3 +105,7 @@ Lite e21 已严格加载到对齐控制。E0 可通过 --pretrained_model 部分
 ```bash
 PYTHONPATH=.:tests python -m unittest test_ospe_fusion_flip test_ospe_online_lite test_local_point_set_diffusion test_ospe_independent_encoders test_online_semantic_point_encoding test_online_mask_semantic test_consistency_dsm test_shared_pillar_reader test_image_depth_supervision
 ```
+
+## Lite D 续训复核
+
+[ROI 逐目标复核和原始特征对照](lite_d_roi.md)补充了 12 月 13 日已评估的第 15–23 轮。上面的两条命令已显式加入历史训练使用的 SyncBN。

@@ -339,9 +339,12 @@ class SourceAwarePillarFeatureNet(nn.Module):
         frames = [self._frame_features(points, meta) for points, meta in zip(points_list, groups)]
         self.ospe_loss = None
         ospe_metrics = {}
+        raw_input = None
         if self.ospe is not None:
             if visual_context is None:
                 raise ValueError('OSPE Reader requires image/calibration context')
+            if self.ospe.preserve_raw_max:
+                raw_input = torch.cat([frame[2] for frame in frames])
             losses, totals = [], {}
             for b, points in enumerate(points_list):
                 valid = (torch.isfinite(points[:, :3]).all(1) &
@@ -434,6 +437,11 @@ class SourceAwarePillarFeatureNet(nn.Module):
             encoder_input = (self._shared_generated_input(generated_input)
                              if self.full_point_layout else generated_input)
             generated_encoded = self.generated_encoder(encoder_input)
+        if raw_input is not None:
+            # Max commutes with the pillar amax. Keep a single row, index and
+            # physical count per return, even when both views contribute.
+            encoder = self.shared_encoder if self.shared_point_encoder else self.real_encoder
+            real_encoded = torch.maximum(real_encoded, encoder(raw_input))
         visual_metrics = {}
         if self.radar_query_visual_residual is not None:
             if visual_context is None:

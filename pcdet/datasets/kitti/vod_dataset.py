@@ -487,15 +487,25 @@ class VODDataset(DatasetTemplate):
         if 'annos' not in self.kitti_infos[0].keys():
             return None, {}
 
-        from .kitti_object_eval_python import eval as kitti_eval
-
         eval_det_annos = copy.deepcopy(det_annos)
         eval_gt_annos = [copy.deepcopy(info['annos']) for info in self.kitti_infos]
         current_class = [0, 1, 2]
         results = {}
-        results.update(vod_utils.get_official_eval_result(eval_gt_annos, eval_det_annos, current_class, custom_method=0))
-        results.update(vod_utils.get_official_eval_result(eval_gt_annos, eval_det_annos, current_class, custom_method=3))
-        # ap_result_str, ap_dict = kitti_eval.get_official_eval_result(eval_gt_annos, eval_det_annos, class_names)
+        metrics = {}
+        for method, area, prefix in ((0, 'entire_area', 'EAA'), (3, 'roi', 'ROI')):
+            detail = {}
+            results.update(vod_utils.get_official_eval_result(
+                eval_gt_annos, eval_det_annos, current_class, pr_detail_dict=detail, custom_method=method))
+            # Same difficulty and second overlap setting as the official AP11.
+            precision = detail['3d'][:, 0, 1, :]
+            ap40 = vod_utils.get_m_ap_r40(precision)
+            classes = ('Car', 'Pedestrian', 'Cyclist')
+            for i, name in enumerate(classes):
+                metrics[f'{prefix}/{name}_AP11'] = results[area][f'{name}_3d_all']
+                metrics[f'{prefix}/{name}_AP40'] = float(ap40[i])
+                metrics[f'{prefix}/{name}_nonzero_bins'] = int(np.count_nonzero(precision[i]))
+            metrics[f'{prefix}/mAP11'] = sum(results[area][f'{name}_3d_all'] for name in classes) / 3
+            metrics[f'{prefix}/mAP40'] = float(ap40.mean())
         result_str = "Results: \n" + \
                     f"Entire annotated area: \n" + \
                     f"Car: {results['entire_area']['Car_3d_all']} \n" + \
@@ -507,7 +517,8 @@ class VODDataset(DatasetTemplate):
                     f"Pedestrian: {results['roi']['Pedestrian_3d_all']} \n" + \
                     f"Cyclist: {results['roi']['Cyclist_3d_all']} \n" + \
                     f"mAP: {(results['roi']['Car_3d_all'] + results['roi']['Pedestrian_3d_all'] + results['roi']['Cyclist_3d_all']) / 3} \n"
-        return result_str, results['roi']
+        # Preserve the historical unprefixed ROI keys for existing consumers.
+        return result_str, {**results['roi'], **metrics}
 
     def __len__(self):
         if self._merge_all_iters_to_one_epoch:
