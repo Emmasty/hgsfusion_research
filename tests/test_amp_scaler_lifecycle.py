@@ -74,6 +74,29 @@ class TrackingScaler:
 
 
 class ScalerLifecycleTests(unittest.TestCase):
+    def test_nonfinite_loss_stops_both_ranks_before_backward(self):
+        model = torch.nn.Linear(1, 1)
+        model.fusion_vfe = EasyDict(radar_occupancy=EasyDict(
+            activation_peaks={'conv6': torch.tensor(48000.)}))
+        optimizer = torch.optim.SGD(model.parameters(), lr=.01)
+        batch = {'batch_size': 1, 'frame_id': ['test-frame']}
+        for local_loss in (float('nan'), 1.0):
+            scaler, logger = mock.Mock(), mock.Mock()
+            def reduce_error(flag, op):
+                self.assertEqual(flag.item(), int(local_loss != local_loss))
+                self.assertEqual(op, torch.distributed.ReduceOp.MAX)
+                flag.fill_(1)
+            with mock.patch.object(torch.distributed, 'is_initialized', return_value=True), \
+                    mock.patch.object(torch.distributed, 'all_reduce', side_effect=reduce_error), \
+                    self.assertRaisesRegex(FloatingPointError, 'test-frame.*loss_occ.*conv6'):
+                train_utils.train_one_epoch(model, optimizer, [batch, batch],
+                    lambda *_: (torch.tensor(local_loss), {'loss_occ': local_loss}, {}),
+                    mock.Mock(), accumulated_iter=0, optim_cfg=EasyDict(GRAD_NORM_CLIP=10),
+                    rank=1, tbar=mock.Mock(), total_it_each_epoch=2, accumulation_steps=2,
+                    dataloader_iter=iter([batch, batch]), cur_epoch=1, logger=logger, scaler=scaler)
+            scaler.scale.assert_not_called()
+            logger.error.assert_called_once()
+
     def test_backward_oom_logs_frame_and_allocator_context_and_reraises(self):
         model = torch.nn.Linear(1, 1)
         optimizer = torch.optim.SGD(model.parameters(), lr=.01)

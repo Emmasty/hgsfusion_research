@@ -293,6 +293,7 @@ MODEL:
       RADAR_INPUT_CHANNELS: 128
       USE_OCC_LOSS: true
       USE_ASPP: true
+      PRED_OCCUPANCY_FP32: true
       # Radar-supported cross-modal consensus residual gate; distinct from HGSFusion DSM.
       # Historical ConsistencyDSM parameter names remain checkpoint-compatible.
       RSC_GATE:

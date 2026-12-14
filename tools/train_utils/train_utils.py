@@ -115,11 +115,21 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             with synchronization, activation_context:
                 with torch.cuda.amp.autocast(enabled=use_amp):
                     loss, tb_dict, disp_dict = model_func(model, batch)
-                if not torch.isfinite(loss).all():
-                    raise FloatingPointError(
+                invalid = (~torch.isfinite(loss.detach())).any().int()
+                # Stop all ranks before backward, including on accumulation microbatches.
+                if torch.distributed.is_initialized():
+                    torch.distributed.all_reduce(invalid, op=torch.distributed.ReduceOp.MAX)
+                if invalid.item():
+                    losses = {k: float(v) for k, v in tb_dict.items() if 'loss' in k}
+                    peaks = {k: float(v) for k, v in getattr(occupancy, 'activation_peaks', {}).items()}
+                    message = (
                         f'Non-finite training loss at epoch {cur_epoch + 1}, '
-                        f'iteration {cur_it + 1}, rank {rank}: {loss.item()}'
+                        f'iteration {cur_it + 1}, rank {rank}: local_loss={loss.item()}, '
+                        f'frames={batch.get("frame_id")}, losses={losses}, occupancy_absmax={peaks}'
                     )
+                    if logger is not None:
+                        logger.error(message)
+                    raise FloatingPointError(message)
                 # Tail/resumed partial windows are divided by their actual size.
                 scaler.scale(loss / window_size).backward()
             if update_now:

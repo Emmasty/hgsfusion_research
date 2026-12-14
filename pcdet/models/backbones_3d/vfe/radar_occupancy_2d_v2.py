@@ -198,6 +198,7 @@ class RadarOccupancy2DV2(nn.Module):
                 nn.ReLU()
             )
         self.use_aspp = self.model_cfg.get('USE_ASPP', False)
+        self.pred_occupancy_fp32 = self.model_cfg.get('PRED_OCCUPANCY_FP32', False)
         self.use_dcn = self.model_cfg.get('USE_DCN', None)
         self.pred_occupancy = nn.Sequential(
                 nn.Conv2d(self.radar_input_channels,
@@ -353,7 +354,20 @@ class RadarOccupancy2DV2(nn.Module):
                 feat_list.append(layer(radar_features))
             radar_features = self.fuse_conv(torch.concat(feat_list, dim=1))
 
-        radar_occupancy = self.pred_occupancy(radar_features) # [B, 1, 320, 320]
+        if self.pred_occupancy_fp32:
+            # Keep pre-SyncBN activations in FP32 even under outer AMP.
+            with torch.cuda.amp.autocast(enabled=False):
+                radar_occupancy = radar_features.float()
+                if self.training:
+                    self.activation_peaks = {'input': radar_occupancy.detach().abs().amax()}
+                    for index, layer in enumerate(self.pred_occupancy):
+                        radar_occupancy = layer(radar_occupancy)
+                        if isinstance(layer, nn.Conv2d):
+                            self.activation_peaks[f'conv{index}'] = radar_occupancy.detach().abs().amax()
+                else:
+                    radar_occupancy = self.pred_occupancy(radar_occupancy)
+        else:
+            radar_occupancy = self.pred_occupancy(radar_features)
         image_occupancy = None
         gate = radar_occupancy
         if self.rsc_gate_enabled:
